@@ -28,12 +28,31 @@ jobs:
           const goalCond = (h, a) => `'goals' in topics || 'team_${h}' in topics || 'team_${a}' in topics`;
           const teamCond = (h, a) => `'team_${h}' in topics || 'team_${a}' in topics`;
 
+          function summarize(home, away, sh, sa, ev) {
+            let s = sh === sa
+              ? `انتهى الماتش بالتعادل ${sh}-${sa} بين ${home} و${away}.`
+              : `انتهى الماتش بفوز ${sh > sa ? home : away} ${Math.max(sh, sa)}-${Math.min(sh, sa)} على ${sh > sa ? away : home}.`;
+            const goals = ev.filter(e => e.type === 'goal');
+            if (goals.length) {
+              s += ' ' + goals.map((g, i) => i === 0
+                ? `افتتح ${g.team} التسجيل عن طريق ${g.who} في الدقيقة ${g.min}`
+                : `ثم سجّل ${g.who} (${g.team}) في الدقيقة ${g.min}`).join('، ') + '.';
+            }
+            const cards = ev.filter(e => e.type === 'card').length;
+            const subs = ev.filter(e => e.type === 'sub').length;
+            const extra = [];
+            if (cards) extra.push(`${cards} إنذارات`);
+            if (subs) extra.push(`${subs} تبديلات`);
+            if (extra.length) s += ` شهد اللقاء ${extra.join(' و')}.`;
+            return s;
+          }
+
           async function events(id) {
             const r = await fetch(`${API}/matches/${id}`, { headers: H });
             if (!r.ok) return null;
             const j = await r.json();
             const ev = [];
-            (j.goals || []).forEach(g => ev.push({ min: g.minute || 0, type: 'goal', text: `جووول! ${g.scorer?.name || ''} (${g.team?.name || ''})` }));
+            (j.goals || []).forEach(g => ev.push({ min: g.minute || 0, type: 'goal', who: g.scorer?.name || '', team: g.team?.shortName || g.team?.name || '', text: `جووول! ${g.scorer?.name || ''} (${g.team?.shortName || g.team?.name || ''})` }));
             (j.bookings || []).forEach(b => ev.push({ min: b.minute || 0, type: 'card', text: `${b.card === 'RED' ? 'طرد' : 'إنذار'}: ${b.player?.name || ''}` }));
             (j.substitutions || []).forEach(s => ev.push({ min: s.minute || 0, type: 'sub', text: `تبديل: دخل ${s.playerIn?.name || ''}` }));
             ev.sort((a, b) => a.min - b.min);
@@ -64,8 +83,11 @@ jobs:
               if ((isLive || (m.status === 'FINISHED' && !old.events)) && evCalls < 4) {
                 evCalls++;
                 const ev = await events(m.id);
-                if (ev) data.events = ev;
+                data.events = ev || old.events || [];
                 await sleep(1200);
+              }
+              if (m.status === 'FINISHED' && !old.summary) {
+                data.summary = summarize(home, away, sh, sa, data.events || old.events || []);
               }
               await ref.set(data, { merge: true });
               if (prev.exists) {
