@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:chewie/chewie.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
@@ -15,7 +18,7 @@ const kPrimary = Color(0xFF7C3AED);
 const kLight = Color(0xFFA78BFA);
 const kBg = Color(0xFF0F0B1E);
 const kLive = Color(0xFFEF4444);
-const kAdminPass = String.fromEnvironment('ADMIN_PASS');
+const kGold = Color(0xFFFFC83D);
 
 final db = FirebaseFirestore.instance;
 CollectionReference<Map<String, dynamic>> col(String n) => db.collection(n);
@@ -269,7 +272,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
 
 // ---------------- Models & small widgets ----------------
 class M {
-  final String id, home, away, homeId, awayId, homeCrest, awayCrest, league, status, channel;
+  final String id, home, away, homeId, awayId, homeCrest, awayCrest, league, status, channel, summary, note;
   final int sh, sa;
   final DateTime kickoff;
   final List<Map<String, dynamic>> servers, events;
@@ -283,6 +286,8 @@ class M {
         awayCrest = _s(d, 'awayCrest'),
         league = _s(d, 'league'),
         channel = _s(d, 'channel'),
+        summary = _s(d, 'summary'),
+        note = _s(d, 'note'),
         status = (d['status'] ?? 'TIMED').toString(),
         sh = (d['sh'] as num?)?.toInt() ?? 0,
         sa = (d['sa'] as num?)?.toInt() ?? 0,
@@ -316,10 +321,30 @@ class Crest extends StatelessWidget {
       width: s,
       height: s,
       child: url.endsWith('.svg')
-          ? SvgPicture.network(url, fit: BoxFit.contain, placeholderBuilder: (_) => fb())
-          : Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => fb()),
+          ? SvgCached(url, fb())
+          : CachedNetworkImage(
+              imageUrl: url,
+              fit: BoxFit.contain,
+              placeholder: (_, __) => fb(),
+              errorWidget: (_, __, ___) => fb()),
     );
   }
+}
+
+class SvgCached extends StatefulWidget {
+  final String url;
+  final Widget fb;
+  const SvgCached(this.url, this.fb, {super.key});
+  @override
+  State<SvgCached> createState() => _SvgCachedState();
+}
+
+class _SvgCachedState extends State<SvgCached> {
+  late final Future<File> f = DefaultCacheManager().getSingleFile(widget.url);
+  @override
+  Widget build(BuildContext context) => FutureBuilder<File>(
+      future: f,
+      builder: (c, s) => s.hasData ? SvgPicture.file(s.data!, fit: BoxFit.contain) : widget.fb);
 }
 
 class FadeChips extends StatelessWidget {
@@ -466,8 +491,8 @@ class MatchCard extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: () {
-            if (m.servers.isEmpty) {
-              toast(context, m.done ? 'الماتش انتهى' : 'البث لسه مفيش، ارجع قبل الماتش');
+            if (m.servers.isEmpty && !m.done) {
+              toast(context, 'البث لسه مفيش، ارجع قبل الماتش');
             } else {
               Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(m)));
             }
@@ -477,7 +502,12 @@ class MatchCard extends StatelessWidget {
             child: Column(children: [
               Row(children: [
                 Expanded(child: Text(m.league, style: small, overflow: TextOverflow.ellipsis)),
-                if (m.channel.isNotEmpty) Text('📺 ${m.channel}', style: small),
+                if (m.channel.isNotEmpty)
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.live_tv_rounded, size: 13, color: Colors.white54),
+                    const SizedBox(width: 4),
+                    Text(m.channel, style: small),
+                  ]),
               ]),
               const SizedBox(height: 8),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -493,6 +523,14 @@ class MatchCard extends StatelessWidget {
                     child: LinearProgressIndicator(
                         value: m.mm / 90, minHeight: 3, color: kPrimary, backgroundColor: Colors.white10),
                   ),
+                ),
+              if (m.done && m.summary.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(m.summary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: Colors.white54, height: 1.5)),
                 ),
             ]),
           ),
@@ -580,7 +618,8 @@ class HeroBanner extends StatelessWidget {
   Widget build(BuildContext context) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: col('config').doc('app').snapshots(),
         builder: (c, s) {
-          final url = (s.data?.data()?['heroUrl'] ?? '').toString();
+          final off = (s.data?.data()?['heroMode'] ?? 'manual') == 'off';
+          final url = off ? '' : (s.data?.data()?['heroUrl'] ?? '').toString();
           return Stack(fit: StackFit.expand, children: [
             Container(
               decoration: const BoxDecoration(
@@ -601,7 +640,13 @@ class HeroBanner extends StatelessWidget {
             ),
             if (url.isNotEmpty)
               const Positioned(
-                  right: 16, bottom: 62, child: Text('🎬 لقطات المباراة', style: TextStyle(fontWeight: FontWeight.w700))),
+                  right: 16,
+                  bottom: 62,
+                  child: Row(children: [
+                    Icon(Icons.play_circle_fill_rounded, size: 18, color: kGold),
+                    SizedBox(width: 6),
+                    Text('لقطات المباراة', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ])),
           ]);
         },
       );
@@ -616,38 +661,49 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   int nav = 0, sub = 0;
+  StreamSubscription? goalSub;
+  final lastTotal = <String, int>{};
+  bool firstSnap = true;
+
+  @override
+  void initState() {
+    super.initState();
+    goalSub = col('matches').snapshots().listen((s) {
+      for (final d in s.docs) {
+        final m = M(d.id, d.data());
+        final tot = m.sh + m.sa;
+        final prev = lastTotal[m.id];
+        lastTotal[m.id] = tot;
+        final wanted = !(prefs.getBool('onlyFav') ?? false) || isFav(m.homeId) || isFav(m.awayId);
+        if (!firstSnap && prev != null && m.live && tot > prev && wanted && mounted) showGoal(context, m);
+      }
+      firstSnap = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    goalSub?.cancel();
+    super.dispose();
+  }
   static const lgs = [
     ['PL', 'الإنجليزي'], ['PD', 'الإسباني'], ['SA', 'الإيطالي'], ['BL1', 'الألماني'], ['CL', 'أبطال أوروبا']
   ];
-  static const items = [['⚽', 'ماتشات'], ['📰', 'أخبار'], ['🔄', 'انتقالات'], ['🏆', 'الترتيب'], ['👤', 'حسابي']];
+  static const items = [
+    (Icons.sports_soccer_rounded, 'ماتشات'),
+    (Icons.newspaper_rounded, 'أخبار'),
+    (Icons.swap_horiz_rounded, 'انتقالات'),
+    (Icons.emoji_events_rounded, 'الترتيب'),
+    (Icons.person_rounded, 'حسابي'),
+  ];
 
-  List<String>? subs() => nav == 0
-      ? ['مباشر', 'اليوم', 'الغد', 'أمس']
-      : nav == 2
-          ? ['الكل', 'رسمي', 'شائعات']
-          : nav == 3
-              ? lgs.map((e) => e[1]).toList()
-              : null;
-
-  Future<void> openAdmin() async {
-    if (kAdminPass.isEmpty) return;
-    final t = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('لوحة التحكم'),
-        content: TextField(controller: t, obscureText: true, decoration: const InputDecoration(hintText: 'كلمة السر')),
-        actions: [TextButton(onPressed: () => Navigator.pop(d, t.text == kAdminPass), child: const Text('دخول'))],
-      ),
-    );
-    if (ok == true && mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => const Admin()));
-  }
+  List<String>? subs() => nav == 0 ? ['مباشر', 'اليوم', 'الغد', 'أمس'] : nav == 2 ? ['الكل', 'رسمي', 'شائعات'] : null;
 
   Widget matchesBody() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: col('matches').orderBy('kickoff').snapshots(),
         builder: (c, s) {
           if (s.hasError) return msg('في مشكلة في الاتصال');
-          if (!s.hasData) return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()));
+          if (!s.hasData) return const Skeleton();
           final all = s.data!.docs.map((d) => M(d.id, d.data())).toList();
           final now = DateTime.now();
           final today = DateTime(now.year, now.month, now.day);
@@ -665,7 +721,7 @@ class _HomeState extends State<Home> {
   Widget newsBody() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: col('news').orderBy('ts', descending: true).limit(30).snapshots(),
         builder: (c, s) {
-          if (!s.hasData) return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()));
+          if (!s.hasData) return const Skeleton();
           if (s.data!.docs.isEmpty) return msg('لسه مفيش أخبار');
           return Column(children: [
             for (final d in s.data!.docs)
@@ -677,7 +733,7 @@ class _HomeState extends State<Home> {
   Widget transfersBody() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: col('transfers').orderBy('ts', descending: true).limit(30).snapshots(),
         builder: (c, s) {
-          if (!s.hasData) return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()));
+          if (!s.hasData) return const Skeleton();
           final f = s.data!.docs.where((d) => sub == 0 || _s(d.data(), 'status') == (sub == 1 ? 'رسمي' : 'شائعات')).toList();
           if (f.isEmpty) return msg('لسه مفيش انتقالات');
           return Column(children: [
@@ -698,7 +754,7 @@ class _HomeState extends State<Home> {
       case 2:
         return transfersBody();
       case 3:
-        return Standings(lgs[sub][0]);
+        return const Leagues();
       default:
         return const Account();
     }
@@ -721,13 +777,22 @@ class _HomeState extends State<Home> {
                 duration: const Duration(milliseconds: 200),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: i == nav ? kPrimary.withOpacity(.35) : null,
+                  color: i == nav ? kGold.withOpacity(.12) : null,
                   borderRadius: BorderRadius.circular(16),
-                  boxShadow: i == nav ? [BoxShadow(color: kPrimary.withOpacity(.5), blurRadius: 18)] : null,
+                  boxShadow: i == nav ? [BoxShadow(color: kGold.withOpacity(.25), blurRadius: 16)] : null,
                 ),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(items[i][0], style: const TextStyle(fontSize: 22)),
-                  Text(items[i][1], style: TextStyle(fontSize: 11, color: i == nav ? Colors.white : Colors.white54)),
+                  AnimatedScale(
+                    scale: i == nav ? 1.2 : 1,
+                    duration: const Duration(milliseconds: 200),
+                    child: Icon(items[i].$1, size: 26, color: i == nav ? kGold : Colors.white54),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(items[i].$2,
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: i == nav ? FontWeight.w700 : FontWeight.w400,
+                          color: i == nav ? kGold : Colors.white54)),
                 ]),
               ),
             ),
@@ -748,7 +813,6 @@ class _HomeState extends State<Home> {
             expandedHeight: nav == 0 ? 250 : null,
             flexibleSpace: nav == 0 ? const FlexibleSpaceBar(background: HeroBanner(), collapseMode: CollapseMode.parallax) : null,
             title: GestureDetector(
-              onLongPress: openAdmin,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Image.asset('assets/logo.png', height: 34),
                 const SizedBox(width: 8),
@@ -768,6 +832,46 @@ class _HomeState extends State<Home> {
       ]),
     );
   }
+}
+
+class Leagues extends StatelessWidget {
+  const Leagues({super.key});
+  static const L = [
+    ('PL', 'الدوري الإنجليزي الممتاز', 'إنجلترا'),
+    ('PD', 'الدوري الإسباني', 'إسبانيا'),
+    ('SA', 'الدوري الإيطالي', 'إيطاليا'),
+    ('BL1', 'الدوري الألماني', 'ألمانيا'),
+    ('CL', 'دوري أبطال أوروبا', 'أوروبا'),
+  ];
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        for (final l in L)
+          Container(
+            margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              gradient: const LinearGradient(colors: [Color(0xFF251B4B), Color(0xFF171230)]),
+              border: Border.all(color: Colors.white10),
+            ),
+            child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                iconColor: kGold,
+                collapsedIconColor: Colors.white54,
+                leading: Container(
+                  width: 46,
+                  height: 46,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                  child: Crest('https://crests.football-data.org/${l.$1}.png', l.$2, s: 34),
+                ),
+                title: Text(l.$2, style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(l.$3, style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                children: [Standings(l.$1)],
+              ),
+            ),
+          ),
+      ]);
 }
 
 class Standings extends StatelessWidget {
@@ -866,7 +970,7 @@ class _AccountState extends State<Account> {
           ),
         const SizedBox(height: 12),
         ListTile(
-          leading: const Icon(Icons.ios_share, color: kLight),
+          leading: const Icon(Icons.share_rounded, color: kLight),
           title: const Text('شارك التطبيق مع أصحابك'),
           onTap: () => Share.share('جرّب تطبيق ضربة البداية لمتابعة الماتشات والأهداف لحظة بلحظة ⚽'),
         ),
@@ -974,7 +1078,11 @@ class _PS extends State<PlayerScreen> {
     super.dispose();
   }
 
-  String ic(String t) => t == 'goal' ? '⚽' : (t == 'card' ? '🟨' : '🔄');
+  Widget evIcon(String t) => t == 'goal'
+      ? const Icon(Icons.sports_soccer_rounded, size: 18, color: Colors.white)
+      : t == 'card'
+          ? Container(width: 11, height: 15, decoration: BoxDecoration(color: kGold, borderRadius: BorderRadius.circular(2)))
+          : const Icon(Icons.swap_vert_rounded, size: 18, color: kLight);
 
   Widget tabBody(M m) {
     if (tab == 0) {
@@ -985,8 +1093,14 @@ class _PS extends State<PlayerScreen> {
             dense: true,
             tileColor: e['type'] == 'goal' ? kPrimary.withOpacity(.14) : null,
             leading: SizedBox(
-                width: 44, child: Text('${e['min']}′', style: const TextStyle(color: kLight, fontWeight: FontWeight.w700))),
-            title: Text('${ic(_s(e, 'type'))} ${_s(e, 'text')}'),
+              width: 70,
+              child: Row(children: [
+                SizedBox(width: 22, child: evIcon(_s(e, 'type'))),
+                const SizedBox(width: 6),
+                Text('${e['min']}′', style: const TextStyle(color: kLight, fontWeight: FontWeight.w700)),
+              ]),
+            ),
+            title: Text(_s(e, 'text')),
           ),
       ]);
     }
@@ -1001,13 +1115,15 @@ class _PS extends State<PlayerScreen> {
             borderRadius: BorderRadius.circular(16),
             gradient: const LinearGradient(colors: [Color(0xFF2A1458), Color(0xFF1B1535)])),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('⚡ فاتك إيه؟', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+          const Text('فاتك إيه؟', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
           const SizedBox(height: 8),
+          if (m.summary.isNotEmpty)
+            Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(m.summary, style: const TextStyle(height: 1.7))),
+          if (m.note.isNotEmpty)
+            Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(m.note, style: const TextStyle(color: kLight, height: 1.7))),
           Text('النتيجة دلوقتي: ${m.sh} - ${m.sa}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
-          Text('⚽ $goals أهداف'),
-          Text('🟨 $cards إنذارات وطرد'),
-          Text('🔄 $subs تبديلات'),
+          Text('$goals أهداف  ·  $cards إنذارات  ·  $subs تبديلات'),
         ]),
       );
     }
@@ -1055,7 +1171,7 @@ class _PS extends State<PlayerScreen> {
               title: Text('${m.home} × ${m.away}', style: const TextStyle(fontSize: 16)),
               actions: [
                 IconButton(
-                    icon: const Icon(Icons.ios_share),
+                    icon: const Icon(Icons.share_rounded),
                     onPressed: () => Share.share('تابع ${m.home} × ${m.away} على ضربة البداية ⚽')),
                 IconButton(icon: Icon(st != null ? Icons.bedtime : Icons.bedtime_outlined), onPressed: cycleSleep),
               ],
@@ -1065,7 +1181,9 @@ class _PS extends State<PlayerScreen> {
                 aspectRatio: 16 / 9,
                 child: Container(
                   color: Colors.black,
-                  child: err
+                  child: servers.isEmpty
+                      ? const Center(child: Text('مفيش بث للماتش ده'))
+                      : err
                       ? const Center(child: Text('السيرفرات مش شغالة دلوقتي، جرّب بعد شوية'))
                       : cc == null
                           ? const Center(child: CircularProgressIndicator())
@@ -1079,7 +1197,11 @@ class _PS extends State<PlayerScreen> {
                       margin: const EdgeInsets.fromLTRB(14, 12, 14, 0),
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(12)),
-                      child: Text('📺 الماتش بيتذاع على: ${m.channel}', style: const TextStyle(fontSize: 13)),
+                      child: Row(children: [
+                        const Icon(Icons.live_tv_rounded, size: 16, color: kGold),
+                        const SizedBox(width: 8),
+                        Text('بيتذاع على: ${m.channel}', style: const TextStyle(fontSize: 13)),
+                      ]),
                     ),
                   Padding(
                     padding: const EdgeInsets.all(12),
@@ -1104,102 +1226,204 @@ class _PS extends State<PlayerScreen> {
       );
 }
 
-// ---------------- Admin ----------------
-Future<List<String>?> ask(BuildContext c, String title, List<String> hints) async {
-  final cs = hints.map((_) => TextEditingController()).toList();
-  final ok = await showDialog<bool>(
-    context: c,
-    builder: (d) => AlertDialog(
-      title: Text(title),
-      content: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (var i = 0; i < hints.length; i++)
-            TextField(controller: cs[i], decoration: InputDecoration(hintText: hints[i])),
-        ]),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('حفظ'))],
-    ),
-  );
-  return ok == true ? cs.map((e) => e.text.trim()).toList() : null;
+// ---------------- Skeleton (تحميل ناعم) ----------------
+class Skeleton extends StatefulWidget {
+  const Skeleton({super.key});
+  @override
+  State<Skeleton> createState() => _SkState();
 }
 
-class Admin extends StatelessWidget {
-  const Admin({super.key});
+class _SkState extends State<Skeleton> with SingleTickerProviderStateMixin {
+  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300))..repeat();
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('لوحة التحكم')),
-        body: ListView(children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Wrap(spacing: 8, runSpacing: 8, children: [
-              ActionChip(
-                  label: const Text('ماتش تجريبي'),
-                  onPressed: () async {
-                    final r = await ask(context, 'ماتش تجريبي', ['الفريق الأول', 'الفريق التاني', 'رابط m3u8 (اختياري)']);
-                    if (r == null) return;
-                    await col('matches').add({
-                      'home': r[0], 'away': r[1], 'league': 'تجريبي', 'kickoff': Timestamp.now(),
-                      'status': 'IN_PLAY', 'sh': 0, 'sa': 0,
-                      'servers': r[2].isEmpty ? [] : [{'name': 'سيرفر 1', 'url': r[2]}],
-                    });
-                  }),
-              ActionChip(
-                  label: const Text('📰 خبر'),
-                  onPressed: () async {
-                    final r = await ask(context, 'إضافة خبر', ['العنوان', 'التصنيف (محلي / عالمي)']);
-                    if (r == null || r[0].isEmpty) return;
-                    await col('news').add({'title': r[0], 'cat': r[1].isEmpty ? 'عام' : r[1], 'ts': Timestamp.now()});
-                  }),
-              ActionChip(
-                  label: const Text('🔄 انتقال'),
-                  onPressed: () async {
-                    final r = await ask(context, 'إضافة انتقال', ['اللاعب', 'من', 'إلى', 'الحالة (رسمي / شائعات)']);
-                    if (r == null || r[0].isEmpty) return;
-                    await col('transfers').add({'player': r[0], 'from': r[1], 'to': r[2], 'status': r[3], 'ts': Timestamp.now()});
-                  }),
-              ActionChip(
-                  label: const Text('🎬 فيديو الرئيسية'),
-                  onPressed: () async {
-                    final r = await ask(context, 'فيديو الصفحة الرئيسية', ['رابط الفيديو (mp4 أو m3u8)، فاضي = شعار']);
-                    if (r == null) return;
-                    await col('config').doc('app').set({'heroUrl': r[0]}, SetOptions(merge: true));
-                  }),
-            ]),
-          ),
-          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: col('matches').orderBy('kickoff').snapshots(),
-            builder: (c, s) {
-              if (!s.hasData) return const Center(child: CircularProgressIndicator());
-              return Column(children: [
-                for (final d in s.data!.docs)
-                  ListTile(
-                    title: Text('${d.data()['home']} × ${d.data()['away']}'),
-                    subtitle: Text('${_l(d.data()['servers']).length} سيرفر · ${_s(d.data(), 'channel')}'),
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      IconButton(
-                        icon: const Icon(Icons.add_link, color: kLight),
-                        onPressed: () async {
-                          final r = await ask(c, 'إضافة سيرفر', ['الاسم (سيرفر 2)', 'رابط m3u8']);
-                          if (r == null || r[1].isEmpty) return;
-                          await d.reference.update({
-                            'servers': FieldValue.arrayUnion([{'name': r[0].isEmpty ? 'سيرفر' : r[0], 'url': r[1]}])
-                          });
-                        },
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.tv),
-                        onPressed: () async {
-                          final r = await ask(c, 'القناة الناقلة', ['اسم القناة']);
-                          if (r != null) await d.reference.update({'channel': r[0]});
-                        },
-                      ),
-                      IconButton(icon: const Icon(Icons.link_off), onPressed: () => d.reference.update({'servers': []})),
-                      IconButton(icon: const Icon(Icons.delete, color: kLive), onPressed: () => d.reference.delete()),
-                    ]),
-                  ),
-              ]);
-            },
-          ),
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  Widget blk(double w, double h, {bool circle = false}) => Container(
+      width: w,
+      height: h,
+      decoration: BoxDecoration(
+          color: Colors.white,
+          shape: circle ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: circle ? null : BorderRadius.circular(8)));
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: c,
+        builder: (_, __) => Column(children: [
+          for (var i = 0; i < 3; i++)
+            Container(
+              margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                gradient: const LinearGradient(colors: [Color(0xFF251B4B), Color(0xFF171230)]),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: ShaderMask(
+                blendMode: BlendMode.srcIn,
+                shaderCallback: (r) => LinearGradient(
+                  begin: Alignment(-1.5 + 3 * c.value, 0),
+                  end: Alignment(-.5 + 3 * c.value, 0),
+                  colors: const [Color(0xFF2A2350), Color(0xFF4A3F8C), Color(0xFF2A2350)],
+                ).createShader(r),
+                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  Column(children: [blk(34, 34, circle: true), const SizedBox(height: 8), blk(60, 12)]),
+                  blk(70, 30),
+                  Column(children: [blk(34, 34, circle: true), const SizedBox(height: 8), blk(60, 12)]),
+                ]),
+              ),
+            ),
         ]),
       );
+}
+
+// ---------------- Goal celebration ----------------
+void showGoal(BuildContext c, M m) => showGeneralDialog(
+      context: c,
+      barrierDismissible: true,
+      barrierLabel: 'goal',
+      barrierColor: Colors.black87,
+      transitionDuration: const Duration(milliseconds: 250),
+      pageBuilder: (_, __, ___) => GoalOverlay(m),
+    );
+
+class _Conf {
+  final double x, sp, dl, sz, rot, ph;
+  final Color c;
+  _Conf(this.x, this.sp, this.dl, this.sz, this.rot, this.ph, this.c);
+}
+
+class GoalPainter extends CustomPainter {
+  final List<_Conf> cs;
+  final Animation<double> t;
+  GoalPainter(this.cs, this.t) : super(repaint: t);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = t.value;
+    for (var k = 0; k < 3; k++) {
+      final u = v * 3 - k * .35;
+      if (u < 0) continue;
+      final w = u % 1.0;
+      canvas.drawCircle(
+          Offset(size.width / 2, size.height * .4),
+          40 + w * size.width * .8,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3
+            ..color = kGold.withOpacity(((1 - w) * .8).clamp(0.0, 1.0).toDouble()));
+    }
+    for (final p in cs) {
+      final l = ((v - p.dl) / (1 - p.dl)).clamp(0.0, 1.0).toDouble();
+      if (l <= 0) continue;
+      final x = p.x * size.width + sin(l * 8 + p.ph) * 18;
+      final y = -30 + l * (size.height + 60) * p.sp;
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(l * p.rot * 10);
+      canvas.drawRect(Rect.fromCenter(center: Offset.zero, width: p.sz, height: p.sz * .5), Paint()..color = p.c);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => true;
+}
+
+class GoalOverlay extends StatefulWidget {
+  final M m;
+  const GoalOverlay(this.m, {super.key});
+  @override
+  State<GoalOverlay> createState() => _GoalState();
+}
+
+class _GoalState extends State<GoalOverlay> with SingleTickerProviderStateMixin {
+  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3600));
+  final cs = <_Conf>[];
+  @override
+  void initState() {
+    super.initState();
+    final r = Random();
+    const cols = [kGold, kLight, Colors.white, kLive, kPrimary];
+    for (var i = 0; i < 120; i++) {
+      cs.add(_Conf(r.nextDouble(), .5 + r.nextDouble() * .7, r.nextDouble() * .3, 5 + r.nextDouble() * 7,
+          r.nextDouble() * 2, r.nextDouble() * 6, cols[i % 5]));
+    }
+    c.addStatusListener((s) {
+      if (s == AnimationStatus.completed && mounted) Navigator.of(context).pop();
+    });
+    c.forward();
+  }
+
+  @override
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sz = MediaQuery.of(context).size;
+    final m = widget.m;
+    return GestureDetector(
+      onTap: () => Navigator.of(context).pop(),
+      child: Material(
+        color: Colors.transparent,
+        child: Stack(children: [
+          Positioned.fill(child: CustomPaint(painter: GoalPainter(cs, c))),
+          Center(
+            child: AnimatedBuilder(
+              animation: c,
+              builder: (_, __) {
+                final v = c.value;
+                final bounce = Curves.bounceOut.transform((v / .3).clamp(0.0, 1.0).toDouble());
+                final tx = Curves.elasticOut.transform(((v - .12) / .3).clamp(0.0, 1.0).toDouble());
+                final sh = (v * 2.5) % 1.0;
+                return Column(mainAxisSize: MainAxisSize.min, children: [
+                  Transform.translate(
+                    offset: Offset(0, -(1 - bounce) * sz.height * .45),
+                    child: Transform.rotate(
+                      angle: v * 12,
+                      child: Container(
+                        width: 110,
+                        height: 110,
+                        decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+                        child: const Icon(Icons.sports_soccer, size: 96, color: Colors.black87),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Transform.scale(
+                    scale: tx,
+                    child: ShaderMask(
+                      blendMode: BlendMode.srcIn,
+                      shaderCallback: (r) => LinearGradient(
+                        begin: Alignment(-1.5 + 3 * sh, 0),
+                        end: Alignment(-.5 + 3 * sh, 0),
+                        colors: const [Color(0xFFFFB300), Colors.white, Color(0xFFFFB300)],
+                      ).createShader(r),
+                      child: Text('جووول!',
+                          style: GoogleFonts.tajawal(fontSize: 64, fontWeight: FontWeight.w900, color: Colors.white)),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Opacity(
+                    opacity: ((v - .25) / .15).clamp(0.0, 1.0).toDouble(),
+                    child: Column(children: [
+                      Text('${m.home} ${m.sh} - ${m.sa} ${m.away}',
+                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      Text(m.league, style: const TextStyle(fontSize: 13, color: Colors.white54)),
+                    ]),
+                  ),
+                ]);
+              },
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 }
