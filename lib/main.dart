@@ -355,7 +355,8 @@ class FadeChips extends StatelessWidget {
   final List<String> items;
   final int sel;
   final ValueChanged<int> onTap;
-  const FadeChips(this.items, this.sel, this.onTap, {super.key});
+  final bool gold;
+  const FadeChips(this.items, this.sel, this.onTap, {this.gold = false, super.key});
   @override
   Widget build(BuildContext context) => SizedBox(
         height: 52,
@@ -378,14 +379,14 @@ class FadeChips extends StatelessWidget {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(22),
-                  gradient: i == sel ? const LinearGradient(colors: [kPrimary, Color(0xFFA855F7)]) : null,
-                  color: i == sel ? null : Colors.white10,
+                  gradient: i == sel && !gold ? const LinearGradient(colors: [kPrimary, Color(0xFFA855F7)]) : null,
+                  color: i == sel ? (gold ? kGold : null) : Colors.white10,
                 ),
                 child: Text(items[i],
                     style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        color: i == sel ? Colors.white : Colors.white60)),
+                        color: i == sel ? (gold ? const Color(0xFF1A1200) : Colors.white) : Colors.white60)),
               ),
             ),
           ),
@@ -467,7 +468,17 @@ class NextCard extends StatelessWidget {
           border: Border.all(color: const Color(0xFF6D4BE0)),
           boxShadow: [BoxShadow(color: kPrimary.withOpacity(.25), blurRadius: 24)],
         ),
-        child: Column(children: [
+        clipBehavior: Clip.hardEdge,
+        child: Stack(children: [
+          Positioned(
+              left: -40,
+              bottom: -70,
+              child: Container(
+                  width: 180,
+                  height: 180,
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white12, width: 2)))),
+          Positioned(left: 0, right: 0, bottom: 44, child: Container(height: 2, color: Colors.white10)),
+          Column(children: [
           Text('الماتش الجاي - ${m.league}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
           const SizedBox(height: 10),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -481,7 +492,30 @@ class NextCard extends StatelessWidget {
           Countdown(m.kickoff, big: true),
           const SizedBox(height: 2),
           const Text('فاضل على بداية الماتش', style: TextStyle(fontSize: 12, color: Colors.white60)),
+          ]),
         ]),
+      );
+}
+
+class PulseDot extends StatefulWidget {
+  const PulseDot({super.key});
+  @override
+  State<PulseDot> createState() => _PulseDotState();
+}
+
+class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin {
+  late final AnimationController c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))..repeat(reverse: true);
+  @override
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: Tween<double>(begin: .25, end: 1).animate(c),
+        child: Container(width: 8, height: 8, decoration: const BoxDecoration(color: kLive, shape: BoxShape.circle)),
       );
 }
 
@@ -501,11 +535,11 @@ class MatchCard extends StatelessWidget {
     Widget mid;
     if (m.live) {
       mid = Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-          decoration: BoxDecoration(color: kLive, borderRadius: BorderRadius.circular(8)),
-          child: const Text('مباشر', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-        ),
+        const Row(mainAxisSize: MainAxisSize.min, children: [
+          PulseDot(),
+          SizedBox(width: 5),
+          Text('مباشر', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: kLive)),
+        ]),
         Text('${m.sh} - ${m.sa}', style: score),
         Text(m.minuteText, style: small),
       ]);
@@ -760,7 +794,7 @@ class HomeMain extends StatefulWidget {
 }
 
 class _HomeState extends State<HomeMain> {
-  int nav = 0, sub = 0, lgSel = 0;
+  int nav = 0, sub = 1, lgSel = 0;
   StreamSubscription? goalSub;
   final lastTotal = <String, int>{};
   bool firstSnap = true;
@@ -815,7 +849,7 @@ class _HomeState extends State<HomeMain> {
           final leagues = <String>{for (final m in all) if (m.league.isNotEmpty) m.league}.toList();
           final chips = ['الكل', 'فرقي', ...leagues];
           final ls = lgSel < chips.length ? lgSel : 0;
-          var f = all.where((m) => sub == 0 ? m.live : day(m, sub == 1 ? 0 : (sub == 2 ? 1 : -1))).toList();
+          var f = all.where((m) => sub == 0 ? m.live : ((sub == 1 && m.live) || day(m, sub == 1 ? 0 : (sub == 2 ? 1 : -1)))).toList();
           if (ls == 1) {
             f = f.where((m) => isFav(m.homeId) || isFav(m.awayId)).toList();
           } else if (ls > 1) {
@@ -825,10 +859,22 @@ class _HomeState extends State<HomeMain> {
             if (a.pin != b.pin) return a.pin ? -1 : 1;
             return a.kickoff.compareTo(b.kickoff);
           });
+          final liveL = f.where((m) => m.live).toList();
+          final restL = f.where((m) => !m.live).toList();
+          Widget head(String t) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(t, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800))));
+          final restTitle = sub == 2 ? 'الغد' : (sub == 3 ? 'أمس' : 'النهارده');
           return Column(children: [
             if (next.isNotEmpty && sub != 3) NextCard(next.first),
-            FadeChips(chips, ls, (i) => setState(() => lgSel = i)),
-            if (f.isEmpty) msg('مفيش ماتشات هنا دلوقتي') else for (final m in f) MatchCard(m),
+            FadeChips(chips, ls, (i) => setState(() => lgSel = i), gold: true),
+            if (f.isEmpty) msg('مفيش ماتشات هنا دلوقتي'),
+            if (liveL.isNotEmpty) head('مباشر دلوقتي'),
+            for (final m in liveL) MatchCard(m),
+            if (restL.isNotEmpty && sub != 0) head(restTitle),
+            if (sub != 0) for (final m in restL) MatchCard(m),
           ]);
         },
       );
@@ -889,7 +935,7 @@ class _HomeState extends State<HomeMain> {
             GestureDetector(
               onTap: () => setState(() {
                 nav = i;
-                sub = 0;
+                sub = i == 0 ? 1 : 0;
               }),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
@@ -923,6 +969,7 @@ class _HomeState extends State<HomeMain> {
     final s = subs();
     return Scaffold(
       body: Stack(children: [
+        Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: PitchPainter(b != Colors.black)))),
         CustomScrollView(slivers: [
           SliverAppBar(
             pinned: true,
@@ -950,6 +997,29 @@ class _HomeState extends State<HomeMain> {
       ]),
     );
   }
+}
+
+class PitchPainter extends CustomPainter {
+  final bool on;
+  PitchPainter(this.on);
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!on) return;
+    final r = Offset.zero & size;
+    canvas.drawRect(
+        r,
+        Paint()
+          ..shader = const RadialGradient(
+                  center: Alignment(0, -1), radius: 1.0, colors: [Color(0x553B1D8F), Colors.transparent])
+              .createShader(r));
+    final p = Paint()..color = const Color(0x08FFFFFF);
+    for (double x = 0; x < size.width; x += 76) {
+      canvas.drawRect(Rect.fromLTWH(x, 0, 38, size.height), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant PitchPainter o) => o.on != on;
 }
 
 class Leagues extends StatelessWidget {
