@@ -28,6 +28,22 @@ jobs:
           const goalCond = (h, a) => `'goals' in topics || 'team_${h}' in topics || 'team_${a}' in topics`;
           const teamCond = (h, a) => `'team_${h}' in topics || 'team_${a}' in topics`;
 
+          async function outbox() {
+            const q = await db.collection('outbox').where('sent', '==', false).get();
+            for (const d of q.docs) {
+              const o = d.data();
+              const topic = (!o.target || o.target === 'all') ? 'all' : o.target;
+              try {
+                await admin.messaging().send({ topic, notification: { title: o.title || 'ضربة البداية', body: o.body || '' }, android: { priority: 'high' } });
+                await d.ref.update({ sent: true, sentAt: admin.firestore.Timestamp.now() });
+              } catch (e) {
+                console.log('outbox', e.message);
+                await d.ref.update({ sent: true, error: e.message });
+              }
+            }
+            console.log('outbox', q.size);
+          }
+
           function summarize(home, away, sh, sa, ev) {
             let s = sh === sa
               ? `انتهى الماتش بالتعادل ${sh}-${sa} بين ${home} و${away}.`
@@ -60,6 +76,7 @@ jobs:
           }
 
           (async () => {
+            try { await outbox(); } catch (e) { console.log('outbox failed', e.message); }
             const r = await fetch(`${API}/matches?dateFrom=${day(-1)}&dateTo=${day(1)}`, { headers: H });
             const j = await r.json();
             if (!j.matches) { console.log(j); return; }
