@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -63,6 +64,7 @@ Future<void> toggleFav(String id, String name) async {
 Future<void> syncTopics() async {
   final m = FirebaseMessaging.instance;
   try {
+    await m.subscribeToTopic('all');
     if (prefs.getBool('onlyFav') ?? false) {
       await m.unsubscribeFromTopic('goals');
     } else {
@@ -274,6 +276,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
 class M {
   final String id, home, away, homeId, awayId, homeCrest, awayCrest, league, status, channel, summary, note;
   final int sh, sa;
+  final bool pin;
   final DateTime kickoff;
   final List<Map<String, dynamic>> servers, events;
   final Map<String, dynamic> pred;
@@ -288,6 +291,7 @@ class M {
         channel = _s(d, 'channel'),
         summary = _s(d, 'summary'),
         note = _s(d, 'note'),
+        pin = d['pin'] == true,
         status = (d['status'] ?? 'TIMED').toString(),
         sh = (d['sh'] as num?)?.toInt() ?? 0,
         sa = (d['sa'] as num?)?.toInt() ?? 0,
@@ -391,7 +395,8 @@ class FadeChips extends StatelessWidget {
 
 class Countdown extends StatefulWidget {
   final DateTime to;
-  const Countdown(this.to, {super.key});
+  final bool big;
+  const Countdown(this.to, {this.big = false, super.key});
   @override
   State<Countdown> createState() => _CountdownState();
 }
@@ -412,11 +417,14 @@ class _CountdownState extends State<Countdown> {
 
   @override
   Widget build(BuildContext context) {
+    final st = widget.big
+        ? const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: kGold, letterSpacing: 1)
+        : const TextStyle(fontSize: 11, color: Colors.white54);
     final d = widget.to.difference(DateTime.now());
-    if (d.isNegative) return const Text('على وشك', style: TextStyle(fontSize: 11, color: Colors.white54));
+    if (d.isNegative) return Text('على وشك', style: st.copyWith(fontSize: widget.big ? 20 : 11));
     String p(int n) => n.toString().padLeft(2, '0');
     return Text('${p(d.inHours)}:${p(d.inMinutes % 60)}:${p(d.inSeconds % 60)}',
-        textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 11, color: Colors.white54));
+        textDirection: TextDirection.ltr, style: st);
   }
 }
 
@@ -443,6 +451,38 @@ class TeamCol extends StatelessWidget {
             ),
           ),
       ]);
+}
+
+class NextCard extends StatelessWidget {
+  final M m;
+  const NextCard(this.m, {super.key});
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          gradient: const LinearGradient(
+              begin: Alignment.topRight, end: Alignment.bottomLeft, colors: [Color(0xFF4C1FB8), Color(0xFF1D1247)]),
+          border: Border.all(color: const Color(0xFF6D4BE0)),
+          boxShadow: [BoxShadow(color: kPrimary.withOpacity(.25), blurRadius: 24)],
+        ),
+        child: Column(children: [
+          Text('الماتش الجاي - ${m.league}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+          const SizedBox(height: 10),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: TeamCol(m.home, m.homeId, m.homeCrest)),
+            const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text('ضد', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.w700))),
+            Expanded(child: TeamCol(m.away, m.awayId, m.awayCrest)),
+          ]),
+          const SizedBox(height: 10),
+          Countdown(m.kickoff, big: true),
+          const SizedBox(height: 2),
+          const Text('فاضل على بداية الماتش', style: TextStyle(fontSize: 12, color: Colors.white60)),
+        ]),
+      );
 }
 
 class MatchCard extends StatelessWidget {
@@ -484,7 +524,7 @@ class MatchCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         gradient: const LinearGradient(
             begin: Alignment.topRight, end: Alignment.bottomLeft, colors: [Color(0xFF251B4B), Color(0xFF171230)]),
-        border: Border.all(color: Colors.white10),
+        border: Border.all(color: m.pin ? kGold.withOpacity(.6) : Colors.white10),
       ),
       child: Material(
         color: Colors.transparent,
@@ -501,6 +541,7 @@ class MatchCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: Column(children: [
               Row(children: [
+                if (m.pin) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.push_pin_rounded, size: 13, color: kGold)),
                 Expanded(child: Text(m.league, style: small, overflow: TextOverflow.ellipsis)),
                 if (m.channel.isNotEmpty)
                   Row(mainAxisSize: MainAxisSize.min, children: [
@@ -652,15 +693,74 @@ class HeroBanner extends StatelessWidget {
       );
 }
 
-// ---------------- Home ----------------
-class Home extends StatefulWidget {
-  const Home({super.key});
+class CfgBanner extends StatelessWidget {
+  const CfgBanner({super.key});
   @override
-  State<Home> createState() => _HomeState();
+  Widget build(BuildContext context) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: col('config').doc('app').snapshots(),
+        builder: (c, s) {
+          final d = s.data?.data() ?? {};
+          final t = _s(d, 'bannerText'), u = _s(d, 'bannerUrl');
+          if (t.isEmpty) return const SizedBox();
+          return GestureDetector(
+            onTap: () {
+              if (u.isNotEmpty) {
+                Clipboard.setData(ClipboardData(text: u));
+                toast(c, 'اتنسخ الرابط، افتحه في المتصفح');
+              }
+            },
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  gradient: const LinearGradient(colors: [kPrimary, Color(0xFFA855F7)])),
+              child: Row(children: [
+                const Icon(Icons.campaign_rounded, size: 20),
+                const SizedBox(width: 10),
+                Expanded(child: Text(t, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.5))),
+              ]),
+            ),
+          );
+        },
+      );
 }
 
-class _HomeState extends State<Home> {
-  int nav = 0, sub = 0;
+// ---------------- Home ----------------
+class Home extends StatelessWidget {
+  const Home({super.key});
+  @override
+  Widget build(BuildContext context) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: col('config').doc('app').snapshots(),
+        builder: (c, s) {
+          final t = _s(s.data?.data() ?? {}, 'maintenance');
+          if (t.isEmpty) return const HomeMain();
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Image.asset('assets/logo.png', height: 120),
+                  const SizedBox(height: 20),
+                  const Text('التطبيق في صيانة', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 10),
+                  Text(t, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, height: 1.7)),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+}
+
+class HomeMain extends StatefulWidget {
+  const HomeMain({super.key});
+  @override
+  State<HomeMain> createState() => _HomeState();
+}
+
+class _HomeState extends State<HomeMain> {
+  int nav = 0, sub = 0, lgSel = 0;
   StreamSubscription? goalSub;
   final lastTotal = <String, int>{};
   bool firstSnap = true;
@@ -686,9 +786,7 @@ class _HomeState extends State<Home> {
     goalSub?.cancel();
     super.dispose();
   }
-  static const lgs = [
-    ['PL', 'الإنجليزي'], ['PD', 'الإسباني'], ['SA', 'الإيطالي'], ['BL1', 'الألماني'], ['CL', 'أبطال أوروبا']
-  ];
+
   static const items = [
     (Icons.sports_soccer_rounded, 'ماتشات'),
     (Icons.newspaper_rounded, 'أخبار'),
@@ -712,9 +810,26 @@ class _HomeState extends State<Home> {
             return DateTime(k.year, k.month, k.day) == today.add(Duration(days: off));
           }
 
-          final f = all.where((m) => sub == 0 ? m.live : day(m, sub == 1 ? 0 : (sub == 2 ? 1 : -1))).toList();
-          if (f.isEmpty) return msg('مفيش ماتشات هنا دلوقتي');
-          return Column(children: [for (final m in f) MatchCard(m)]);
+          final next = all.where((m) => !m.live && !m.done && m.kickoff.isAfter(now)).toList()
+            ..sort((a, b) => a.kickoff.compareTo(b.kickoff));
+          final leagues = <String>{for (final m in all) if (m.league.isNotEmpty) m.league}.toList();
+          final chips = ['الكل', 'فرقي', ...leagues];
+          final ls = lgSel < chips.length ? lgSel : 0;
+          var f = all.where((m) => sub == 0 ? m.live : day(m, sub == 1 ? 0 : (sub == 2 ? 1 : -1))).toList();
+          if (ls == 1) {
+            f = f.where((m) => isFav(m.homeId) || isFav(m.awayId)).toList();
+          } else if (ls > 1) {
+            f = f.where((m) => m.league == chips[ls]).toList();
+          }
+          f.sort((a, b) {
+            if (a.pin != b.pin) return a.pin ? -1 : 1;
+            return a.kickoff.compareTo(b.kickoff);
+          });
+          return Column(children: [
+            if (next.isNotEmpty && sub != 3) NextCard(next.first),
+            FadeChips(chips, ls, (i) => setState(() => lgSel = i)),
+            if (f.isEmpty) msg('مفيش ماتشات هنا دلوقتي') else for (final m in f) MatchCard(m),
+          ]);
         },
       );
 
@@ -748,7 +863,7 @@ class _HomeState extends State<Home> {
   Widget body() {
     switch (nav) {
       case 0:
-        return matchesBody();
+        return Column(children: [const CfgBanner(), matchesBody()]);
       case 1:
         return newsBody();
       case 2:
