@@ -1,0 +1,116 @@
+name: Scores
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install firebase-admin@12
+      - name: Sync scores, events, standings and send notifications
+        env:
+          FOOTBALL_API_KEY: ${{ secrets.FOOTBALL_API_KEY }}
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+        run: |
+          node - <<'EOF'
+          const admin = require('firebase-admin');
+          admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SA)) });
+          const db = admin.firestore();
+          const H = { 'X-Auth-Token': process.env.FOOTBALL_API_KEY };
+          const API = 'https://api.football-data.org/v4';
+          const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const send = (condition, title, body) => admin.messaging().send({ condition, notification: { title, body }, android: { priority: 'high' } }).catch(e => console.log('fcm', e.message));
+          const goalCond = (h, a) => `'goals' in topics || 'team_${h}' in topics || 'team_${a}' in topics`;
+          const teamCond = (h, a) => `'team_${h}' in topics || 'team_${a}' in topics`;
+
+          function summarize(home, away, sh, sa, ev) {
+            let s = sh === sa
+              ? `انتهى الماتش بالتعادل ${sh}-${sa} بين ${home} و${away}.`
+              : `انتهى الماتش بفوز ${sh > sa ? home : away} ${Math.max(sh, sa)}-${Math.min(sh, sa)} على ${sh > sa ? away : home}.`;
+            const goals = ev.filter(e => e.type === 'goal');
+            if (goals.length) {
+              s += ' ' + goals.map((g, i) => i === 0
+                ? `افتتح ${g.team} التسجيل عن طريق ${g.who} في الدقيقة ${g.min}`
+                : `ثم سجّل ${g.who} (${g.team}) في الدقيقة ${g.min}`).join('، ') + '.';
+            }
+            const cards = ev.filter(e => e.type === 'card').length;
+            const subs = ev.filter(e => e.type === 'sub').length;
+            const extra = [];
+            if (cards) extra.push(`${cards} إنذارات`);
+            if (subs) extra.push(`${subs} تبديلات`);
+            if (extra.length) s += ` شهد اللقاء ${extra.join(' و')}.`;
+            return s;
+          }
+
+          async function events(id) {
+            const r = await fetch(`${API}/matches/${id}`, { headers: H });
+            if (!r.ok) return null;
+            const j = await r.json();
+            const ev = [];
+            (j.goals || []).forEach(g => ev.push({ min: g.minute || 0, type: 'goal', who: g.scorer?.name || '', team: g.team?.shortName || g.team?.name || '', text: `جووول! ${g.scorer?.name || ''} (${g.team?.shortName || g.team?.name || ''})` }));
+            (j.bookings || []).forEach(b => ev.push({ min: b.minute || 0, type: 'card', text: `${b.card === 'RED' ? 'طرد' : 'إنذار'}: ${b.player?.name || ''}` }));
+            (j.substitutions || []).forEach(s => ev.push({ min: s.minute || 0, type: 'sub', text: `تبديل: دخل ${s.playerIn?.name || ''}` }));
+            ev.sort((a, b) => a.min - b.min);
+            return ev;
+          }
+
+          (async () => {
+            const r = await fetch(`${API}/matches?dateFrom=${day(-1)}&dateTo=${day(1)}`, { headers: H });
+            const j = await r.json();
+            if (!j.matches) { console.log(j); return; }
+            let evCalls = 0;
+            for (const m of j.matches) {
+              const ref = db.collection('matches').doc(String(m.id));
+              const prev = await ref.get();
+              const old = prev.exists ? prev.data() : {};
+              const sh = m.score.fullTime.home ?? 0, sa = m.score.fullTime.away ?? 0;
+              const home = m.homeTeam.shortName || m.homeTeam.name;
+              const away = m.awayTeam.shortName || m.awayTeam.name;
+              const hid = String(m.homeTeam.id), aid = String(m.awayTeam.id);
+              const data = {
+                home, away, homeId: hid, awayId: aid,
+                homeCrest: m.homeTeam.crest || '', awayCrest: m.awayTeam.crest || '',
+                league: m.competition.name,
+                kickoff: admin.firestore.Timestamp.fromDate(new Date(m.utcDate)),
+                status: m.status, sh, sa,
+              };
+              const isLive = ['IN_PLAY', 'PAUSED'].includes(m.status);
+              if ((isLive || (m.status === 'FINISHED' && !old.events)) && evCalls < 4) {
+                evCalls++;
+                const ev = await events(m.id);
+                data.events = ev || old.events || [];
+                await sleep(1200);
+              }
+              if (m.status === 'FINISHED' && !old.summary) {
+                data.summary = summarize(home, away, sh, sa, data.events || old.events || []);
+              }
+              await ref.set(data, { merge: true });
+              if (prev.exists) {
+                if (sh + sa > (old.sh || 0) + (old.sa || 0)) await send(goalCond(hid, aid), '⚽ جووول!', `${home} ${sh} - ${sa} ${away}`);
+                if (old.status !== 'IN_PLAY' && m.status === 'IN_PLAY' && old.status !== 'PAUSED') await send(teamCond(hid, aid), '🔔 الماتش بدأ!', `${home} × ${away}`);
+                if (old.status !== 'FINISHED' && m.status === 'FINISHED') await send(teamCond(hid, aid), '🏁 انتهى الماتش', `${home} ${sh} - ${sa} ${away}`);
+              }
+            }
+            const stale = await db.collection('matches').where('kickoff', '<', admin.firestore.Timestamp.fromDate(new Date(Date.now() - 2 * 864e5))).get();
+            for (const d of stale.docs) await d.ref.delete();
+            if (new Date().getMinutes() < 5) {
+              for (const code of ['PL', 'PD', 'SA', 'BL1', 'CL']) {
+                await sleep(7000);
+                const rs = await fetch(`${API}/competitions/${code}/standings`, { headers: H });
+                if (!rs.ok) continue;
+                const js = await rs.json();
+                const t = (js.standings || []).find(s => s.type === 'TOTAL');
+                if (!t) continue;
+                await db.collection('standings').doc(code).set({
+                  table: t.table.map(x => ({ pos: x.position, team: x.team.shortName || x.team.name, crest: x.team.crest || '', played: x.playedGames, gd: x.goalDifference, pts: x.points })),
+                });
+              }
+            }
+            console.log('done', j.matches.length);
+          })();
+          EOF
