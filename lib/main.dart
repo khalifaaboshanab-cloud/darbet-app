@@ -840,7 +840,8 @@ class _HomeState extends State<HomeMain> {
           if (s.data!.docs.isEmpty) return msg('لسه مفيش أخبار');
           return Column(children: [
             for (final d in s.data!.docs)
-              InfoTile(_s(d.data(), 'cat'), _s(d.data(), 'title'), ago(d.data()['ts'] as Timestamp?))
+              InfoTile(_s(d.data(), 'cat'), _s(d.data(), 'title'),
+                  [if (_s(d.data(), 'src').isNotEmpty) _s(d.data(), 'src'), ago(d.data()['ts'] as Timestamp?)].join(' · '))
           ]);
         },
       );
@@ -854,7 +855,9 @@ class _HomeState extends State<HomeMain> {
           return Column(children: [
             for (final d in f)
               InfoTile(_s(d.data(), 'status'), _s(d.data(), 'player'),
-                  'من ${_s(d.data(), 'from')} ← إلى ${_s(d.data(), 'to')}',
+                  _s(d.data(), 'from').isEmpty && _s(d.data(), 'to').isEmpty
+                      ? [if (_s(d.data(), 'src').isNotEmpty) _s(d.data(), 'src'), ago(d.data()['ts'] as Timestamp?)].join(' · ')
+                      : 'من ${_s(d.data(), 'from')} ← إلى ${_s(d.data(), 'to')}',
                   green: _s(d.data(), 'status') == 'رسمي')
           ]);
         },
@@ -952,6 +955,8 @@ class _HomeState extends State<HomeMain> {
 class Leagues extends StatelessWidget {
   const Leagues({super.key});
   static const L = [
+    ('EGY', 'الدوري المصري الممتاز', 'مصر'),
+    ('TUR', 'الدوري التركي', 'تركيا'),
     ('PL', 'الدوري الإنجليزي الممتاز', 'إنجلترا'),
     ('PD', 'الدوري الإسباني', 'إسبانيا'),
     ('SA', 'الدوري الإيطالي', 'إيطاليا'),
@@ -978,7 +983,7 @@ class Leagues extends StatelessWidget {
                   height: 46,
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                  child: Crest('https://crests.football-data.org/${l.$1}.png', l.$2, s: 34),
+                  child: Crest(l.$1 == 'EGY' || l.$1 == 'TUR' ? '' : 'https://crests.football-data.org/${l.$1}.png', l.$2, s: 34),
                 ),
                 title: Text(l.$2, style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(l.$3, style: const TextStyle(fontSize: 12, color: Colors.white54)),
