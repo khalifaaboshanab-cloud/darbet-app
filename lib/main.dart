@@ -1022,6 +1022,27 @@ class PitchPainter extends CustomPainter {
   bool shouldRepaint(covariant PitchPainter o) => o.on != on;
 }
 
+class LeagueLogo extends StatelessWidget {
+  final String code;
+  const LeagueLogo(this.code, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final url = (code == 'EGY' || code == 'TUR')
+        ? 'https://khalifaaboshanab-cloud.github.io/darbet-app/${code.toLowerCase()}.png'
+        : 'https://crests.football-data.org/$code.png';
+    const icon = Icon(Icons.emoji_events_rounded, color: kPrimary, size: 28);
+    return SizedBox(
+      width: 34,
+      height: 34,
+      child: CachedNetworkImage(
+          imageUrl: url,
+          fit: BoxFit.contain,
+          placeholder: (_, __) => icon,
+          errorWidget: (_, __, ___) => icon),
+    );
+  }
+}
+
 class Leagues extends StatelessWidget {
   const Leagues({super.key});
   static const L = [
@@ -1053,7 +1074,7 @@ class Leagues extends StatelessWidget {
                   height: 46,
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                  child: Crest(l.$1 == 'EGY' || l.$1 == 'TUR' ? '' : 'https://crests.football-data.org/${l.$1}.png', l.$2, s: 34),
+                  child: LeagueLogo(l.$1),
                 ),
                 title: Text(l.$2, style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(l.$3, style: const TextStyle(fontSize: 12, color: Colors.white54)),
