@@ -187,6 +187,23 @@ jobs:
             if (old.status !== 'FINISHED' && n.status === 'FINISHED') await send(teamCond(n.hid, n.aid), '🏁 انتهى الماتش', `${n.home} ${n.sh} - ${n.sa} ${n.away}`);
           }
 
+          async function tsdbTable(id) {
+            const y = new Date().getFullYear(), mo = new Date().getMonth();
+            const seasons = mo >= 6 ? [`${y}-${y + 1}`, `${y - 1}-${y}`] : [`${y - 1}-${y}`, `${y}-${y + 1}`];
+            for (const s of seasons) {
+              try {
+                const j = await getJ(`https://www.thesportsdb.com/api/v1/json/3/lookuptable.php?l=${id}&s=${s}`);
+                const t = (j.table || []).map(x => ({
+                  pos: parseInt(x.intRank, 10) || 0, team: x.strTeam, crest: x.strBadge || x.strTeamBadge || '',
+                  played: parseInt(x.intPlayed, 10) || 0, gd: parseInt(x.intGoalDifference, 10) || 0, pts: parseInt(x.intPoints, 10) || 0,
+                }));
+                log('tsdb table', id, s, t.length);
+                if (t.length) return t.sort((a, b) => a.pos - b.pos);
+              } catch (e) { log('tsdb table', id, s, e.message); }
+            }
+            return [];
+          }
+
           async function standingsRun() {
             const jobs = [['PL', 'fd'], ['PD', 'fd'], ['SA', 'fd'], ['BL1', 'fd'], ['CL', 'fd'], ['TUR', 'tur.1'], ['EGY', 'egy.1']];
             let fdCalls = 0;
@@ -204,14 +221,17 @@ jobs:
                   const t = (js.standings || []).find(s => s.type === 'TOTAL');
                   if (t) table = t.table.map(x => ({ pos: x.position, team: x.team.shortName || x.team.name, crest: x.team.crest || '', played: x.playedGames, gd: x.goalDifference, pts: x.points }));
                 } else {
-                  const js = await getJ(`${ESPN}/v2/sports/soccer/${how}/standings`);
-                  const entries = js.children?.[0]?.standings?.entries || js.standings?.entries || [];
-                  const st = (e, k) => e.stats?.find(s => s.name === k)?.value;
-                  table = entries.map(e => ({
-                    pos: st(e, 'rank') || 0, team: e.team.shortDisplayName || e.team.displayName,
-                    crest: e.team.logos?.[0]?.href || '', played: st(e, 'gamesPlayed') || 0,
-                    gd: st(e, 'pointDifferential') ?? st(e, 'goalDifference') ?? 0, pts: st(e, 'points') || 0,
-                  })).sort((a, b) => a.pos - b.pos);
+                  try {
+                    const js = await getJ(`${ESPN}/v2/sports/soccer/${how}/standings`);
+                    const entries = js.children?.[0]?.standings?.entries || js.standings?.entries || [];
+                    const st = (e, k) => e.stats?.find(s => s.name === k)?.value;
+                    table = entries.map(e => ({
+                      pos: st(e, 'rank') || 0, team: e.team.shortDisplayName || e.team.displayName,
+                      crest: e.team.logos?.[0]?.href || '', played: st(e, 'gamesPlayed') || 0,
+                      gd: st(e, 'pointDifferential') ?? st(e, 'goalDifference') ?? 0, pts: st(e, 'points') || 0,
+                    })).sort((a, b) => a.pos - b.pos);
+                  } catch (e) { log('espn standings', code, e.message); }
+                  if (!table.length) table = await tsdbTable(code === 'EGY' ? 4829 : 4339);
                 }
                 log('standings', code, table.length);
                 if (table.length) await db.collection('standings').doc(code).set({ table, updated: TS.now() });
