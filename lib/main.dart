@@ -88,13 +88,11 @@ String _day() {
 
 Future<void> track() async {
   try {
-    var id = prefs.getString('did');
-    final first = id == null;
-    if (first) {
-      final r = Random.secure();
-      id = List.generate(20, (_) => r.nextInt(16).toRadixString(16)).join();
-      await prefs.setString('did', id);
-    }
+    final saved = prefs.getString('did');
+    final first = saved == null;
+    final r = Random.secure();
+    final String id = saved ?? List.generate(20, (_) => r.nextInt(16).toRadixString(16)).join();
+    if (first) await prefs.setString('did', id);
     var notif = false;
     try {
       final st = await FirebaseMessaging.instance.getNotificationSettings();
