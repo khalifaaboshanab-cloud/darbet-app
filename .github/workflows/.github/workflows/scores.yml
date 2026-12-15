@@ -130,8 +130,8 @@ jobs:
             };
           }
 
-          async function tsdbEgypt() {
-            const out = [], lo = Date.now() - 864e5 * 1.2, hi = Date.now() + 864e5 * 1.5;
+          async function tsdbEgypt(wide) {
+            const out = [], lo = Date.now() - 864e5 * 1.2, hi = Date.now() + 864e5 * (wide ? 6 : 1.5);
             for (const ep of ['eventsnextleague', 'eventspastleague']) {
               try {
                 const j = await getJ(`https://www.thesportsdb.com/api/v1/json/3/${ep}.php?id=4829`);
@@ -204,8 +204,8 @@ jobs:
             return [];
           }
 
-          async function standingsRun() {
-            const jobs = [['PL', 'fd'], ['PD', 'fd'], ['SA', 'fd'], ['BL1', 'fd'], ['CL', 'fd'], ['TUR', 'tur.1'], ['EGY', 'egy.1']];
+          async function standingsRun(egy) {
+            const jobs = [['PL', 'fd'], ['PD', 'fd'], ['SA', 'fd'], ['BL1', 'fd'], ['CL', 'fd'], ['TUR', 'tur.1'], ['EGY', egy]];
             let fdCalls = 0;
             for (const [code, how] of jobs) {
               const sd = await db.collection('standings').doc(code).get();
@@ -291,23 +291,43 @@ jobs:
               i => ({ player: i.title, from: '', to: '', status: OFFICIAL.test(i.title) ? 'رسمي' : 'شائعات' }));
           }
 
+          async function due(key, ms) {
+            const r = db.collection('meta').doc(key);
+            const s = await r.get();
+            if (s.exists && Date.now() - s.data().t.toMillis() < ms) return false;
+            await r.set({ t: TS.now() });
+            return true;
+          }
+
+          async function espnSlug(prefix, fallback) {
+            try {
+              const j = await getJ('https://sports.core.api.espn.com/v2/sports/soccer/leagues?limit=1000');
+              const m = (j.items || []).map(i => ((i.$ref || '').match(/leagues\/([^?/]+)/) || [])[1]).filter(Boolean).filter(x => x.startsWith(prefix));
+              log('espn slugs', prefix, m.join(',') || 'none');
+              return m[0] || fallback;
+            } catch (e) { log('espn slug lookup failed', e.message); return fallback; }
+          }
+
           (async () => {
             try { await outbox(); } catch (e) { log('outbox failed', e.message); }
             const bud = { n: 0 };
+            const wide = await due('fixtures', 3 * 36e5);
+            log('wide window', wide);
+            const egy = await espnSlug('egy', 'egy.1');
             try {
-              const j = await getJ(`${API}/matches?dateFrom=${day(-1)}&dateTo=${day(1)}`, H);
+              const j = await getJ(`${API}/matches?dateFrom=${day(-1)}&dateTo=${day(wide ? 6 : 1)}`, H);
               for (const m of j.matches || []) await upsert(fromFD(m), bud);
               log('fd matches', (j.matches || []).length);
             } catch (e) { log('fd failed', e.message); }
-            for (const [slug, name] of ESPN_LEAGUES) {
+            for (const [slug, name] of [['tur.1', 'الدوري التركي'], [egy, 'الدوري المصري']]) {
               let list = [];
               try {
-                const j = await getJ(`${ESPN}/site/v2/sports/soccer/${slug}/scoreboard?dates=${ymd(-1)}-${ymd(1)}`);
+                const j = await getJ(`${ESPN}/site/v2/sports/soccer/${slug}/scoreboard?dates=${ymd(-1)}-${ymd(wide ? 6 : 1)}`);
                 list = (j.events || []).map(e => fromESPN(e, name)).filter(Boolean);
               } catch (e) { log('espn failed', slug, e.message); }
               log('espn', slug, list.length);
-              if (!list.length && slug === 'egy.1') {
-                list = await tsdbEgypt();
+              if (!list.length && slug === egy) {
+                list = await tsdbEgypt(wide);
                 log('thesportsdb egypt', list.length);
               }
               for (const n of list) {
@@ -318,7 +338,7 @@ jobs:
               const stale = await db.collection('matches').where('kickoff', '<', TS.fromDate(new Date(Date.now() - 2 * 864e5))).get();
               for (const d of stale.docs) await d.ref.delete();
             } catch (e) { log('cleanup failed', e.message); }
-            try { await standingsRun(); } catch (e) { log('standings failed', e.message); }
+            try { await standingsRun(egy); } catch (e) { log('standings failed', e.message); }
             try { await newsRun(); } catch (e) { log('news failed', e.message); }
             log('done');
           })();
