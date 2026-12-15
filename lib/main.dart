@@ -621,6 +621,7 @@ class InfoTile extends StatelessWidget {
   const InfoTile(this.tag, this.title, this.sub, {this.green = false, super.key});
   @override
   Widget build(BuildContext context) => Container(
+        width: double.infinity,
         margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -1088,35 +1089,59 @@ class Leagues extends StatelessWidget {
 class Standings extends StatelessWidget {
   final String code;
   const Standings(this.code, {super.key});
+
+  Widget cell(String t, {bool head = false, bool bold = false, bool ltr = false}) => SizedBox(
+        width: 42,
+        child: Text(t,
+            textAlign: TextAlign.center,
+            textDirection: ltr ? TextDirection.ltr : null,
+            style: TextStyle(
+                fontSize: head ? 12 : 14,
+                color: head ? Colors.white54 : null,
+                fontWeight: bold ? FontWeight.w900 : FontWeight.w500)),
+      );
+
   @override
   Widget build(BuildContext context) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: col('standings').doc(code).snapshots(),
         builder: (c, s) {
           final d = s.data?.data();
           if (d == null) return msg('الترتيب لسه مش متاح');
-          const h = TextStyle(fontSize: 12, color: Colors.white54);
+          final rows = _l(d['table']);
+          if (rows.isEmpty) return msg('الترتيب لسه مش متاح');
           return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
             child: Column(children: [
-              const Row(children: [
-                SizedBox(width: 28, child: Text('#', style: h)),
-                Expanded(child: Text('الفريق', style: h)),
-                SizedBox(width: 34, child: Text('لعب', style: h)),
-                SizedBox(width: 34, child: Text('فرق', style: h)),
-                SizedBox(width: 34, child: Text('نقاط', style: h)),
-              ]),
-              for (final r in _l(d['table']))
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  const SizedBox(
+                      width: 32,
+                      child: Text('#', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.white54))),
+                  const SizedBox(width: 34),
+                  const Expanded(child: Text('الفريق', style: TextStyle(fontSize: 12, color: Colors.white54))),
+                  cell('لعب', head: true),
+                  cell('فرق', head: true),
+                  cell('نقاط', head: true),
+                ]),
+              ),
+              for (final r in rows)
                 Container(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white10))),
                   child: Row(children: [
-                    SizedBox(width: 28, child: Text('${r['pos']}')),
-                    Crest(_s(r, 'crest'), _s(r, 'team'), s: 22),
-                    const SizedBox(width: 8),
+                    SizedBox(
+                        width: 32,
+                        child: Text('${r['pos']}',
+                            textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700, color: kLight))),
+                    Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Crest(_s(r, 'crest'), _s(r, 'team'), s: 22)),
                     Expanded(child: Text(_s(r, 'team'), overflow: TextOverflow.ellipsis)),
-                    SizedBox(width: 34, child: Text('${r['played']}')),
-                    SizedBox(width: 34, child: Text('${r['gd']}', textDirection: TextDirection.ltr)),
-                    SizedBox(width: 34, child: Text('${r['pts']}', style: const TextStyle(fontWeight: FontWeight.w900))),
+                    cell('${r['played']}'),
+                    cell(((r['gd'] as num?) ?? 0) > 0 ? '+${r['gd']}' : '${r['gd']}', ltr: true),
+                    cell('${r['pts']}', bold: true),
                   ]),
                 ),
             ]),
