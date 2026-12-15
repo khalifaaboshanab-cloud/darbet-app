@@ -76,6 +76,46 @@ Future<void> syncTopics() async {
   } catch (_) {}
 }
 
+final brandName = ValueNotifier<String>('ضربة البداية');
+final brandLogo = ValueNotifier<String>('');
+final _seenSp = <String>{};
+
+String _day() {
+  final n = DateTime.now();
+  return '${n.year}${n.month.toString().padLeft(2, '0')}${n.day.toString().padLeft(2, '0')}';
+}
+
+Future<void> track() async {
+  try {
+    var id = prefs.getString('did');
+    final first = id == null;
+    if (first) {
+      final r = Random.secure();
+      id = List.generate(20, (_) => r.nextInt(16).toRadixString(16)).join();
+      await prefs.setString('did', id);
+    }
+    var notif = false;
+    try {
+      final st = await FirebaseMessaging.instance.getNotificationSettings();
+      notif = st.authorizationStatus == AuthorizationStatus.authorized;
+    } catch (_) {}
+    final now = Timestamp.now();
+    await col('devices').doc(id).set({
+      if (first) 'first': now,
+      if (first) 'platform': Platform.isIOS ? 'ios' : 'android',
+      'last': now,
+      'opens': FieldValue.increment(1),
+      'notif': notif,
+      'v': '1.1',
+    }, SetOptions(merge: true));
+    await col('stats').doc(_day()).set({
+      'd': _day(),
+      'opens': FieldValue.increment(1),
+      if (first) 'newDevices': FieldValue.increment(1),
+    }, SetOptions(merge: true));
+  } catch (_) {}
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(
@@ -93,6 +133,13 @@ Future<void> main() async {
     await FirebaseMessaging.instance.requestPermission();
   } catch (_) {}
   syncTopics();
+  track();
+  col('config').doc('app').snapshots().listen((s) {
+    final d = s.data() ?? {};
+    final n = (d['brandName'] ?? '').toString();
+    brandName.value = n.isEmpty ? 'ضربة البداية' : n;
+    brandLogo.value = (d['brandLogo'] ?? '').toString();
+  }, onError: (_) {});
   runApp(const App());
 }
 
@@ -424,7 +471,10 @@ class _CountdownState extends State<Countdown> {
     final d = widget.to.difference(DateTime.now());
     if (d.isNegative) return Text('على وشك', style: st.copyWith(fontSize: widget.big ? 20 : 11));
     String p(int n) => n.toString().padLeft(2, '0');
-    return Text('${p(d.inHours)}:${p(d.inMinutes % 60)}:${p(d.inSeconds % 60)}',
+    if (!widget.big && d.inHours >= 24) return Text('بعد ${d.inDays} يوم', style: st);
+    final hh = widget.big ? d.inHours % 24 : d.inHours;
+    final days = widget.big && d.inDays > 0 ? '${d.inDays} يوم  ' : '';
+    return Text('$days${p(hh)}:${p(d.inMinutes % 60)}:${p(d.inSeconds % 60)}',
         textDirection: TextDirection.ltr, style: st);
   }
 }
@@ -547,8 +597,11 @@ class MatchCard extends StatelessWidget {
       mid = Column(mainAxisSize: MainAxisSize.min,
           children: [const Text('انتهت', style: small), Text('${m.sh} - ${m.sa}', style: score)]);
     } else {
+      final k = m.kickoff.toLocal(), nw = DateTime.now();
+      final sameDay = k.year == nw.year && k.month == nw.month && k.day == nw.day;
       mid = Column(mainAxisSize: MainAxisSize.min, children: [
         Text(hm(m.kickoff), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kLight)),
+        if (!sameDay) Text('${k.day}/${k.month}', style: small),
         Countdown(m.kickoff),
       ]);
     }
@@ -761,6 +814,122 @@ class CfgBanner extends StatelessWidget {
       );
 }
 
+// ---------------- Sponsors ----------------
+class SponsorStrip extends StatefulWidget {
+  const SponsorStrip({super.key});
+  @override
+  State<SponsorStrip> createState() => _SponsorState();
+}
+
+class _SponsorState extends State<SponsorStrip> {
+  final pc = PageController();
+  Timer? t;
+  int n = 0, cur = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    t = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (n > 1 && pc.hasClients) {
+        pc.animateToPage((cur + 1) % n, duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    t?.cancel();
+    pc.dispose();
+    super.dispose();
+  }
+
+  void seen(String id) {
+    if (_seenSp.add(id)) {
+      col('sponsors').doc(id).update({'imp': FieldValue.increment(1)}).catchError((_) {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: col('sponsors').where('active', isEqualTo: true).snapshots(),
+        builder: (c, s) {
+          final docs = s.data?.docs ?? [];
+          n = docs.length;
+          if (docs.isEmpty) return const SizedBox();
+          if (cur >= docs.length) cur = 0;
+          WidgetsBinding.instance.addPostFrameCallback((_) => seen(docs[cur].id));
+          return Column(children: [
+            SizedBox(
+              height: 100,
+              child: PageView.builder(
+                controller: pc,
+                itemCount: docs.length,
+                onPageChanged: (i) {
+                  cur = i;
+                  seen(docs[i].id);
+                  setState(() {});
+                },
+                itemBuilder: (_, i) {
+                  final d = docs[i].data();
+                  final img = _s(d, 'imageUrl'), link = _s(d, 'link');
+                  return GestureDetector(
+                    onTap: () {
+                      col('sponsors').doc(docs[i].id).update({'clk': FieldValue.increment(1)}).catchError((_) {});
+                      if (link.isNotEmpty) {
+                        Clipboard.setData(ClipboardData(text: link));
+                        toast(context, 'اتنسخ رابط الراعي');
+                      }
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                      clipBehavior: Clip.hardEdge,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        gradient: const LinearGradient(colors: [Color(0xFF251B4B), Color(0xFF171230)]),
+                        border: Border.all(color: Colors.white10),
+                      ),
+                      child: Stack(fit: StackFit.expand, children: [
+                        if (img.isNotEmpty)
+                          CachedNetworkImage(
+                              imageUrl: img,
+                              fit: BoxFit.cover,
+                              errorWidget: (_, __, ___) => Center(child: Text(_s(d, 'title'))))
+                        else
+                          Center(child: Text(_s(d, 'title'), style: const TextStyle(fontWeight: FontWeight.w800))),
+                        Positioned(
+                          left: 8,
+                          top: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                            child: const Text('إعلان', style: TextStyle(fontSize: 10, color: Colors.white70)),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (docs.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  for (var i = 0; i < docs.length; i++)
+                    Container(
+                      width: i == cur ? 16 : 6,
+                      height: 6,
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      decoration: BoxDecoration(
+                          color: i == cur ? kGold : Colors.white24, borderRadius: BorderRadius.circular(3)),
+                    ),
+                ]),
+              ),
+          ]);
+        },
+      );
+}
+
 // ---------------- Home ----------------
 class Home extends StatelessWidget {
   const Home({super.key});
@@ -830,7 +999,7 @@ class _HomeState extends State<HomeMain> {
     (Icons.person_rounded, 'حسابي'),
   ];
 
-  List<String>? subs() => nav == 0 ? ['مباشر', 'اليوم', 'الغد', 'أمس'] : nav == 2 ? ['الكل', 'رسمي', 'شائعات'] : null;
+  List<String>? subs() => nav == 0 ? ['مباشر', 'اليوم', 'الغد', 'القادمة', 'أمس'] : nav == 2 ? ['الكل', 'رسمي', 'شائعات'] : null;
 
   Widget matchesBody() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: col('matches').orderBy('kickoff').snapshots(),
@@ -850,7 +1019,17 @@ class _HomeState extends State<HomeMain> {
           final leagues = <String>{for (final m in all) if (m.league.isNotEmpty) m.league}.toList();
           final chips = ['الكل', 'فرقي', ...leagues];
           final ls = lgSel < chips.length ? lgSel : 0;
-          var f = all.where((m) => sub == 0 ? m.live : ((sub == 1 && m.live) || day(m, sub == 1 ? 0 : (sub == 2 ? 1 : -1)))).toList();
+          bool inTab(M m) {
+            if (sub == 0) return m.live;
+            if (sub == 1) return m.live || day(m, 0);
+            if (sub == 2) return day(m, 1);
+            if (sub == 3) {
+              return !m.live && !m.done && !m.kickoff.toLocal().isBefore(today.add(const Duration(days: 2)));
+            }
+            return day(m, -1);
+          }
+
+          var f = all.where(inTab).toList();
           if (ls == 1) {
             f = f.where((m) => isFav(m.homeId) || isFav(m.awayId)).toList();
           } else if (ls > 1) {
@@ -867,11 +1046,11 @@ class _HomeState extends State<HomeMain> {
               child: Align(
                   alignment: Alignment.centerRight,
                   child: Text(t, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800))));
-          final restTitle = sub == 2 ? 'الغد' : (sub == 3 ? 'أمس' : 'النهارده');
+          final restTitle = sub == 2 ? 'الغد' : (sub == 3 ? 'ماتشات قادمة' : (sub == 4 ? 'أمس' : 'النهارده'));
           return Column(children: [
-            if (next.isNotEmpty && sub != 3) NextCard(next.first),
+            if (next.isNotEmpty && sub != 4) NextCard(next.first),
             FadeChips(chips, ls, (i) => setState(() => lgSel = i), gold: true),
-            if (f.isEmpty) msg('مفيش ماتشات هنا دلوقتي'),
+            if (f.isEmpty) msg(sub == 1 && next.isNotEmpty ? 'مفيش ماتشات النهارده، شوف تبويب القادمة' : 'مفيش ماتشات هنا دلوقتي'),
             if (liveL.isNotEmpty) head('مباشر دلوقتي'),
             for (final m in liveL) MatchCard(m),
             if (restL.isNotEmpty && sub != 0) head(restTitle),
@@ -913,7 +1092,7 @@ class _HomeState extends State<HomeMain> {
   Widget body() {
     switch (nav) {
       case 0:
-        return Column(children: [const CfgBanner(), matchesBody()]);
+        return Column(children: [const CfgBanner(), const SponsorStrip(), matchesBody()]);
       case 1:
         return newsBody();
       case 2:
@@ -980,9 +1159,20 @@ class _HomeState extends State<HomeMain> {
             flexibleSpace: nav == 0 ? const FlexibleSpaceBar(background: HeroBanner(), collapseMode: CollapseMode.parallax) : null,
             title: GestureDetector(
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Image.asset('assets/logo.png', height: 34),
+                ValueListenableBuilder<String>(
+                  valueListenable: brandLogo,
+                  builder: (_, u, __) => u.isEmpty
+                      ? Image.asset('assets/logo.png', height: 34)
+                      : CachedNetworkImage(
+                          imageUrl: u,
+                          height: 34,
+                          errorWidget: (_, __, ___) => Image.asset('assets/logo.png', height: 34)),
+                ),
                 const SizedBox(width: 8),
-                Text('ضربة البداية', style: GoogleFonts.tajawal(fontWeight: FontWeight.w900, fontSize: 20)),
+                ValueListenableBuilder<String>(
+                  valueListenable: brandName,
+                  builder: (_, n, __) => Text(n, style: GoogleFonts.tajawal(fontWeight: FontWeight.w900, fontSize: 20)),
+                ),
               ]),
             ),
             bottom: s == null
@@ -1028,15 +1218,14 @@ class LeagueLogo extends StatelessWidget {
   const LeagueLogo(this.code, {super.key});
   @override
   Widget build(BuildContext context) {
-    final url = (code == 'EGY' || code == 'TUR')
-        ? 'https://khalifaaboshanab-cloud.github.io/darbet-app/${code.toLowerCase()}.png'
-        : 'https://crests.football-data.org/$code.png';
+    if (code == 'EGY') return const Center(child: Text('🇪🇬', style: TextStyle(fontSize: 28)));
+    if (code == 'TUR') return const Center(child: Text('🇹🇷', style: TextStyle(fontSize: 28)));
     const icon = Icon(Icons.emoji_events_rounded, color: kPrimary, size: 28);
     return SizedBox(
       width: 34,
       height: 34,
       child: CachedNetworkImage(
-          imageUrl: url,
+          imageUrl: 'https://crests.football-data.org/$code.png',
           fit: BoxFit.contain,
           placeholder: (_, __) => icon,
           errorWidget: (_, __, ___) => icon),
