@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,12 +30,43 @@ jobs:
       - run: flutter pub add url_launcher
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
+      - name: Use a mirror for Maven Central (avoids the 429 Too Many Requests errors)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+            settings.pluginManagement {
+              repositories {
+                maven { url = uri(mirror) }
+              }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url = uri(mirror) }
+              }
+            }
+            repositories {
+              maven { url = uri(mirror) }
+            }
+          }
+          GRADLE
+          echo "mirror init script written"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: Build APK (retries if the download servers are busy)
         run: |
-          for i in 1 2 3 4; do
+          for i in 1 2 3; do
             flutter build apk --release --dart-define=ADMIN_PASS=${{ secrets.ADMIN_PASS }} && exit 0
             echo "Build failed, attempt $i. Waiting before retry..."
-            sleep $((i * 90))
+            sleep $((i * 60))
           done
           exit 1
       - uses: actions/upload-artifact@v4
