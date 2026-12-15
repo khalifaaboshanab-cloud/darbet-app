@@ -61,11 +61,19 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
           restore-keys: gradle-${{ runner.os }}-
-      - name: Build APK (retries if the download servers are busy)
+      - name: Build APK (retries only on network errors)
         run: |
+          set +e
           for i in 1 2 3; do
-            flutter build apk --release --dart-define=ADMIN_PASS=${{ secrets.ADMIN_PASS }} && exit 0
-            echo "Build failed, attempt $i. Waiting before retry..."
+            flutter build apk --release --dart-define=ADMIN_PASS=${{ secrets.ADMIN_PASS }} 2>&1 | tee build.log
+            if [ ${PIPESTATUS[0]} -eq 0 ]; then exit 0; fi
+            if ! grep -qE "429|Could not (resolve|GET|get)|Connection reset|timed out|Read timed out" build.log; then
+              echo ""
+              echo "=========== CODE ERRORS (screenshot this part) ==========="
+              grep -nE "lib/.*(Error|error)|Error:|error:" build.log | head -40
+              exit 1
+            fi
+            echo "Network problem, attempt $i. Waiting before retry..."
             sleep $((i * 60))
           done
           exit 1
