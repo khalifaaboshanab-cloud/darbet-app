@@ -13,6 +13,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 const kPrimary = Color(0xFF7C3AED);
@@ -671,9 +672,12 @@ class MatchCard extends StatelessWidget {
 class InfoTile extends StatelessWidget {
   final String tag, title, sub;
   final bool green;
-  const InfoTile(this.tag, this.title, this.sub, {this.green = false, super.key});
+  final VoidCallback? onTap;
+  const InfoTile(this.tag, this.title, this.sub, {this.green = false, this.onTap, super.key});
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        child: Container(
         width: double.infinity,
         margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
         padding: const EdgeInsets.all(14),
@@ -695,8 +699,57 @@ class InfoTile extends StatelessWidget {
           const SizedBox(height: 4),
           Text(sub, style: const TextStyle(fontSize: 12, color: Colors.white54)),
         ]),
-      );
+      ));
 }
+
+void showInfo(BuildContext c, String tag, String title, String sub, String link, String body) =>
+    showModalBottomSheet(
+      context: c,
+      backgroundColor: const Color(0xFF1A1433),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(color: kPrimary.withOpacity(.3), borderRadius: BorderRadius.circular(8)),
+                child: Text(tag, style: const TextStyle(fontSize: 12, color: kLight)),
+              ),
+              const SizedBox(height: 12),
+              Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, height: 1.7)),
+              const SizedBox(height: 6),
+              Text(sub, style: const TextStyle(fontSize: 12, color: Colors.white54)),
+              if (body.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(top: 14), child: Text(body, style: const TextStyle(height: 1.8))),
+              const SizedBox(height: 18),
+              if (link.isNotEmpty)
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: kPrimary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                    icon: const Icon(Icons.open_in_new_rounded),
+                    label: const Text('افتح الخبر الكامل'),
+                    onPressed: () async {
+                      var ok = false;
+                      try {
+                        ok = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
+                      } catch (_) {}
+                      if (!ok) {
+                        Clipboard.setData(ClipboardData(text: link));
+                        if (c.mounted) toast(c, 'مقدرتش أفتح الرابط، اتنسخ');
+                      }
+                    },
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
 
 // ---------------- Hero ----------------
 class HeroVideo extends StatefulWidget {
@@ -1059,6 +1112,10 @@ class _HomeState extends State<HomeMain> {
         },
       );
 
+  Widget newsTile(BuildContext c, Map<String, dynamic> d, String tag, String title, String sub, {bool green = false}) =>
+      InfoTile(tag, title, sub,
+          green: green, onTap: () => showInfo(c, tag, title, sub, _s(d, 'link'), _s(d, 'body')));
+
   Widget newsBody() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: col('news').orderBy('ts', descending: true).limit(30).snapshots(),
         builder: (c, s) {
@@ -1066,7 +1123,7 @@ class _HomeState extends State<HomeMain> {
           if (s.data!.docs.isEmpty) return msg('لسه مفيش أخبار');
           return Column(children: [
             for (final d in s.data!.docs)
-              InfoTile(_s(d.data(), 'cat'), _s(d.data(), 'title'),
+              newsTile(c, d.data(), _s(d.data(), 'cat'), _s(d.data(), 'title'),
                   [if (_s(d.data(), 'src').isNotEmpty) _s(d.data(), 'src'), ago(d.data()['ts'] as Timestamp?)].join(' · '))
           ]);
         },
@@ -1080,7 +1137,7 @@ class _HomeState extends State<HomeMain> {
           if (f.isEmpty) return msg('لسه مفيش انتقالات');
           return Column(children: [
             for (final d in f)
-              InfoTile(_s(d.data(), 'status'), _s(d.data(), 'player'),
+              newsTile(c, d.data(), _s(d.data(), 'status'), _s(d.data(), 'player'),
                   _s(d.data(), 'from').isEmpty && _s(d.data(), 'to').isEmpty
                       ? [if (_s(d.data(), 'src').isNotEmpty) _s(d.data(), 'src'), ago(d.data()['ts'] as Timestamp?)].join(' · ')
                       : 'من ${_s(d.data(), 'from')} ← إلى ${_s(d.data(), 'to')}',
