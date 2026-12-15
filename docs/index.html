@@ -41,6 +41,12 @@ button.pri{border:0;border-radius:12px;font:800 14px Tajawal,sans-serif;padding:
 .lg{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--ln);font-size:13px}.lg:last-child{border:0}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:24px;background:#2a2150;border:1px solid var(--ln);border-radius:10px;padding:10px 18px;font-size:14px;z-index:9}
 .login{max-width:380px;margin:12vh auto;display:grid;gap:10px;text-align:center;padding:14px}
+
+.bars{display:flex;align-items:flex-end;gap:6px;height:150px;margin-top:10px}
+.bar{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px}
+.bar i{display:block;width:100%;background:linear-gradient(180deg,var(--pl),var(--p));border-radius:6px 6px 0 0;min-height:2px}
+.bar small{font-size:10px;color:var(--mu)}.bar em{font-size:10px;font-style:normal}
+@media print{.side,button{display:none!important}.shell{display:block}body{background:#fff;color:#000}.c,.st{background:#fff;border-color:#999}.st b{color:#000}}
 </style></head><body>
 <div id="login" class="login"><h2>لوحة تحكم ضربة البداية</h2><input id="em" type="email" placeholder="الإيميل" dir="ltr"><input id="pw" type="password" placeholder="كلمة السر" dir="ltr"><button class="pri" onclick="lg()">دخول</button><div id="le" class="note"></div></div>
 <div id="dash" class="shell" hidden>
@@ -50,7 +56,7 @@ button.pri{border:0;border-radius:12px;font:800 14px Tajawal,sans-serif;padding:
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import {getFirestore,collection,doc,onSnapshot,addDoc,updateDoc,deleteDoc,setDoc,query,orderBy,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {getFirestore,collection,doc,onSnapshot,addDoc,updateDoc,deleteDoc,setDoc,query,orderBy,Timestamp,where,limit,getCountFromServer} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 const app=initializeApp({apiKey:'AIzaSyAPldI6BsscqI3zQ1F7BQYsIz70AxZ8DTc',authDomain:'darbet.firebaseapp.com',projectId:'darbet'});
 const auth=getAuth(app),db=getFirestore(app);
 const DEMO='https://khalifaaboshanab-cloud.github.io/darbet-app/hero.mp4';
@@ -58,19 +64,20 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const toast=x=>{const d=document.createElement('div');d.className='toast';d.textContent=x;document.body.appendChild(d);setTimeout(()=>d.remove(),2200)};
 const run=async(f,l)=>{try{await f();if(l)addDoc(collection(db,'logs'),{t:l,ts:Timestamp.now()}).catch(()=>{});toast('تمام')}catch(e){toast('فشل: '+(e.code||e.message))}};
-let M=[],N=[],T=[],C={},G=[],O=[],cur=0,selM='',unsub=[];
+let M=[],N=[],T=[],C={},G=[],O=[],SP=[],ST=[],K={},cur=0,selM='',unsub=[];
 const P=d=>`<svg class="i" viewBox="0 0 24 24">${d}</svg>`;
-const TABS=[['نظرة عامة',P('<path d="M3 12h4l3-8 4 16 3-8h4"/>')],['الماتشات',P('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14"/>')],['السيرفرات',P('<rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/>')],['الأخبار',P('<path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/>')],['الانتقالات',P('<path d="M7 7h13l-4-4M17 17H4l4 4"/>')],['الإشعارات',P('<path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 004 0"/>')],['الإعدادات',P('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>')]];
+const TABS=[['نظرة عامة',P('<path d="M3 12h4l3-8 4 16 3-8h4"/>')],['الأرقام',P('<path d="M5 21V10M12 21V3M19 21v-7"/>')],['الماتشات',P('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14"/>')],['السيرفرات',P('<rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/>')],['الأخبار',P('<path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/>')],['الانتقالات',P('<path d="M7 7h13l-4-4M17 17H4l4 4"/>')],['الإشعارات',P('<path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 004 0"/>')],['الرعاة',P('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 12h6"/>')],['الترتيب',P('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0zM17 5h3v2a3 3 0 01-3 3M7 5H4v2a3 3 0 003 3"/>')],['الإعدادات',P('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>')]];
 const ago=t=>{if(!t||!t.toDate)return '';const m=Math.max(1,Math.round((Date.now()-t.toDate())/6e4));return m<60?`منذ ${m} د`:m<1440?`منذ ${Math.round(m/60)} س`:`منذ ${Math.round(m/1440)} يوم`};
 window.lg=async()=>{$('#le').textContent='';try{await signInWithEmailAndPassword(auth,$('#em').value.trim(),$('#pw').value)}catch(e){$('#le').textContent='فشل الدخول: '+(e.code||e.message)}};
 window.out=()=>signOut(auth);
 onAuthStateChanged(auth,u=>{unsub.forEach(f=>f());unsub=[];$('#login').hidden=!!u;$('#dash').hidden=!u;if(!u)return;
  const w=(n,o,fn)=>unsub.push(onSnapshot(query(collection(db,n),orderBy(o,n==='matches'?'asc':'desc')),s=>{fn(s.docs.map(d=>({id:d.id,...d.data()})));draw()}));
- w('matches','kickoff',x=>M=x);w('news','ts',x=>N=x);w('transfers','ts',x=>T=x);w('logs','ts',x=>G=x);w('outbox','ts',x=>O=x);
+ w('matches','kickoff',x=>M=x);w('news','ts',x=>N=x);w('transfers','ts',x=>T=x);w('logs','ts',x=>G=x);w('outbox','ts',x=>O=x);w('sponsors','ts',x=>SP=x);
+ unsub.push(onSnapshot(query(collection(db,'stats'),orderBy('d','desc'),limit(14)),s=>{ST=s.docs.map(d=>d.data());draw()}));
  unsub.push(onSnapshot(doc(db,'config','app'),s=>{C=s.data()||{};draw()}));tabs()});
 function tabs(){$('#tb').innerHTML=TABS.map((x,i)=>`<button class="${i===cur?'on':''}" onclick="go(${i})">${x[1]}${x[0]}</button>`).join('')}
-window.go=i=>{cur=i;tabs();draw(true)};
-function draw(force){const a=document.activeElement;if(!force&&a&&['INPUT','TEXTAREA','SELECT'].includes(a.tagName)&&$('#v').contains(a))return;[v0,v1,vS,v2,v3,v4,v5][cur]()}
+window.go=i=>{cur=i;tabs();draw(true);if(i===1&&(!K.at||Date.now()-K.at>6e4))loadK()};
+function draw(force){const a=document.activeElement;if(!force&&a&&['INPUT','TEXTAREA','SELECT'].includes(a.tagName)&&$('#v').contains(a))return;[v0,vN,v1,vS,v2,v3,v4,vSp,vT,v5][cur]()}
 function v0(){const l=M.filter(m=>m.status==='IN_PLAY'||m.status==='PAUSED').length;const pend=O.filter(x=>!x.sent).length;
 $('#v').innerHTML=`<h2>نظرة عامة</h2><div class="grid"><div class="st"><b>${M.length}</b><span>ماتشات</span></div><div class="st"><b>${l}</b><span>مباشر الآن</span></div><div class="st"><b>${N.length}</b><span>أخبار</span></div><div class="st"><b>${pend}</b><span>إشعارات في الانتظار</span></div></div>
 <div class="c"><b>حالة التطبيق</b><div class="note">وضع الصيانة: ${C.maintenance?'مفعّل':'مقفول'} | اللافتة: ${C.bannerText?'ظاهرة':'مخفية'} | فيديو الرئيسية: ${C.heroMode==='off'?'مقفول':'يدوي'}</div></div>
@@ -87,12 +94,12 @@ ${m.summary?`<div class="note" style="margin-top:8px">الملخص التلقا�
 function v1(){const iso=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16);
 $('#v').innerHTML=`<h2>الماتشات</h2><div class="c"><b>إضافة ماتش</b><div class="fm" style="margin-top:8px"><input id="mh" placeholder="الفريق الأول"><input id="ma" placeholder="الفريق التاني"><input id="ml" placeholder="الدوري"><input id="mk" type="datetime-local" value="${iso}"><input id="mc" placeholder="القناة (اختياري)"></div><div class="row"><button class="pri" onclick="addM()">إضافة الماتش</button></div></div>`+(M.map(card).join('')||'<div class="note">مفيش ماتشات</div>')}
 function vS(){if(!M.find(m=>m.id===selM))selM=M[0]?.id||'';const m=M.find(x=>x.id===selM),sv=m?.servers||[];
-$('#v').innerHTML=`<h2>السيرفرات</h2><div class="c"><label>الماتش</label><select onchange="selM=this.value;go(2)" id="sm">${M.map(x=>`<option value="${x.id}" ${x.id===selM?'selected':''}>${esc(x.home)} × ${esc(x.away)}</option>`).join('')||'<option>مفيش ماتشات</option>'}</select>
+$('#v').innerHTML=`<h2>السيرفرات</h2><div class="c"><label>الماتش</label><select onchange="selM=this.value;go(3)" id="sm">${M.map(x=>`<option value="${x.id}" ${x.id===selM?'selected':''}>${esc(x.home)} × ${esc(x.away)}</option>`).join('')||'<option>مفيش ماتشات</option>'}</select>
 ${m?`<div style="margin-top:10px">${sv.map((s,k)=>`<div class="sv"><span class="n">${esc(s.name)}</span><span class="u">${esc(s.url)}</span><button class="x g" onclick="testSv(this,'${esc(s.url).replace(/'/g,'')}')">اختبار</button><span class="tg"></span><button class="x" onclick="rmSv('${m.id}',${k})">حذف</button></div>`).join('')||'<div class="note">مفيش سيرفرات للماتش ده</div>'}</div>
 <div class="ad"><input id="sn" placeholder="الاسم"><input id="su" placeholder="رابط m3u8 أو mp4" dir="ltr"><button class="pri" onclick="addSv()">إضافة</button></div>
 <div class="note" style="margin-top:8px">زرار الاختبار بيشتغل مع روابط mp4. روابط m3u8 بتتجرّب الأحسن من جوه التطبيق.</div>`:''}</div>
 <div class="c"><b>وضع العرض التجريبي</b><p class="note">بيضيف ماتش بيشغّل الفيديو الرياضي بتاعك كأنه بث، عشان الناس تجرب المشغل وتحويل السيرفرات. بيتمسح تلقائي بعد يومين.</p><div class="row"><button class="pri" onclick="addDemo()">إضافة ماتش عرض تجريبي</button></div></div>`}
-window.goSv=id=>{selM=id;go(2)};
+window.goSv=id=>{selM=id;go(3)};
 Object.defineProperty(window,'selM',{get:()=>selM,set:v=>{selM=v}});
 window.testSv=(b,url)=>{const o=b.nextElementSibling;if(/\.m3u8(\?|$)/i.test(url)){o.className='tg';o.textContent='m3u8: جرّبه في التطبيق';return}
  o.className='tg';o.textContent='بيجرّب...';const v=document.createElement('video');let d=false;const fin=ok=>{if(d)return;d=true;o.className='tg '+(ok?'g':'r');o.textContent=ok?'شغال':'مش شغال';v.removeAttribute('src')};
@@ -116,7 +123,8 @@ $('#v').innerHTML=`<h2>الإشعارات</h2><div class="c"><label>العنوا
 window.sendO=()=>{const t=$('#ot').value.trim(),b=$('#ob').value.trim();if(!t||!b)return toast('اكتب العنوان والرسالة');run(()=>addDoc(collection(db,'outbox'),{title:t,body:b,target:$('#og').value,ts:Timestamp.now(),sent:false}),'إرسال إشعار: '+t)};
 function v5(){const off=C.heroMode==='off';$('#v').innerHTML=`<h2>الإعدادات</h2><div class="c"><b>فيديو الرئيسية</b><div class="seg"><button class="${off?'':'on'}" onclick="setMode('manual')">يدوي</button><button class="${off?'on':''}" onclick="setMode('off')">مقفول (الشعار)</button></div>${off?'<p class="note">بيظهر شعار التطبيق بدل الفيديو.</p>':`<label>رابط الفيديو (mp4 أو m3u8 ليك حق عرضه)</label><input id="hu" dir="ltr" value="${esc(C.heroUrl)}" placeholder="https://..."><div class="row"><button class="pri" onclick="saveHero()">حفظ</button></div>`}</div>
 <div class="c"><b>لافتة الرئيسية</b><div class="note">بتظهر فوق الماتشات. مناسبة لإعلان تحديث جديد: اكتب الرابط وبيتنسخ لما المستخدم يضغط عليها.</div><label>النص</label><input id="bt" value="${esc(C.bannerText)}" placeholder="مثلاً: تحديث جديد متاح"><label>رابط (اختياري)</label><input id="bu" dir="ltr" value="${esc(C.bannerUrl)}"><div class="row"><button class="pri" onclick="saveBn()">نشر اللافتة</button><button class="x" onclick="clearBn()">إخفاء</button></div></div>
-<div class="c"><b>وضع الصيانة</b><div class="note">الحالة: ${C.maintenance?'مفعّل (التطبيق مقفول عند الناس)':'مقفول'}</div><label>رسالة الصيانة</label><input id="mt" value="${esc(C.maintenance)}" placeholder="بنحدّث التطبيق، نرجع بعد شوية"><div class="row"><button class="pri" onclick="saveMt()">تفعيل</button><button class="x" onclick="clearMt()">إيقاف</button></div></div>`}
+<div class="c"><b>وضع الصيانة</b><div class="note">الحالة: ${C.maintenance?'مفعّل (التطبيق مقفول عند الناس)':'مقفول'}</div><label>رسالة الصيانة</label><input id="mt" value="${esc(C.maintenance)}" placeholder="بنحدّث التطبيق، نرجع بعد شوية"><div class="row"><button class="pri" onclick="saveMt()">تفعيل</button><button class="x" onclick="clearMt()">إيقاف</button></div></div>
+<div class="c"><b>هوية التطبيق (White-label)</b><div class="note">اسم التطبيق وشعاره بيتغيروا عند المستخدمين من هنا من غير تحديث. ده اللي بيخلّي أي شركة تركّب هويتها على التطبيق.</div><label>اسم التطبيق</label><input id="bn" value="${esc(C.brandName)}" placeholder="ضربة البداية"><label>رابط الشعار (اختياري)</label><input id="bl" dir="ltr" value="${esc(C.brandLogo)}" placeholder="https://..."><div class="row"><button class="pri" onclick="saveBrand()">حفظ</button><button class="x" onclick="resetBrand()">رجوع للأصلي</button></div></div>`}
 const cf=(o,l)=>run(()=>setDoc(doc(db,'config','app'),o,{merge:true}),l);
 window.setMode=m=>cf({heroMode:m},'تغيير وضع فيديو الرئيسية');
 window.saveHero=()=>cf({heroUrl:$('#hu').value.trim(),heroMode:'manual'},'تغيير فيديو الرئيسية');
@@ -124,4 +132,27 @@ window.saveBn=()=>cf({bannerText:$('#bt').value.trim(),bannerUrl:$('#bu').value.
 window.clearBn=()=>cf({bannerText:'',bannerUrl:''},'إخفاء اللافتة');
 window.saveMt=()=>{const t=$('#mt').value.trim();if(!t)return toast('اكتب رسالة الصيانة');cf({maintenance:t},'تفعيل وضع الصيانة')};
 window.clearMt=()=>cf({maintenance:''},'إيقاف وضع الصيانة');
+
+const cnt=async(...c)=>(await getCountFromServer(query(collection(db,'devices'),...c))).data().count;
+async function loadK(){try{const now=Date.now(),dd=n=>Timestamp.fromMillis(now-n*864e5),t0=new Date();t0.setHours(0,0,0,0);const T0=Timestamp.fromDate(t0);
+ const [tot,dau,wau,mau,nw,nt,nn,andr,ios]=await Promise.all([cnt(),cnt(where('last','>=',T0)),cnt(where('last','>=',dd(7))),cnt(where('last','>=',dd(30))),cnt(where('first','>=',T0)),cnt(where('first','>=',dd(7))),cnt(where('notif','==',true)),cnt(where('platform','==','android')),cnt(where('platform','==','ios'))]);
+ K={tot,dau,wau,mau,nw,nt,nn,andr,ios,at:Date.now()};if(cur===1)draw(true)}catch(e){toast('فشل تحميل الأرقام: '+(e.code||e.message))}}
+window.loadK=loadK;
+const pct=(a,b)=>b?Math.round(a*100/b)+'%':'0%';
+function vN(){const k=K,days=[...ST].reverse(),mx=Math.max(1,...days.map(x=>x.opens||0));
+$('#v').innerHTML=`<h2>الأرقام</h2><div class="note" style="margin-bottom:10px">الأرقام بتتجمع من التطبيق نفسه، وكل جهاز بيتحسب مرة. لو حد مسح التطبيق وسطّبه تاني بيتحسب جهاز جديد. ${k.at?'آخر تحديث: '+new Date(k.at).toLocaleTimeString('ar-EG'):'بيتم التحميل...'}</div>
+<div class="grid"><div class="st"><b>${k.tot??'-'}</b><span>إجمالي الأجهزة</span></div><div class="st"><b>${k.dau??'-'}</b><span>نشطين اليوم</span></div><div class="st"><b>${k.wau??'-'}</b><span>نشطين آخر 7 أيام</span></div><div class="st"><b>${k.mau??'-'}</b><span>نشطين آخر 30 يوم</span></div>
+<div class="st"><b>${k.nw??'-'}</b><span>أجهزة جديدة اليوم</span></div><div class="st"><b>${k.nt??'-'}</b><span>أجهزة جديدة آخر 7 أيام</span></div><div class="st"><b>${k.tot?pct(k.nn,k.tot):'-'}</b><span>الإشعارات مفعّلة</span></div><div class="st"><b>${k.mau?pct(k.dau,k.mau):'-'}</b><span>الالتصاق (يومي ÷ شهري)</span></div></div>
+<div class="c"><b>فتحات التطبيق آخر 14 يوم</b><div class="bars">${days.map(x=>`<div class="bar"><em>${x.opens||0}</em><i style="height:${Math.round((x.opens||0)*100/mx)}%"></i><small>${String(x.d||'').slice(6)}</small></div>`).join('')||'<div class="note">لسه مفيش بيانات</div>'}</div></div>
+<div class="c"><b>المنصات</b><div class="note">أندرويد: ${k.andr??'-'} | آيفون: ${k.ios??'-'}</div></div>
+<div class="row"><button class="pri" onclick="loadK()">تحديث الأرقام</button><button class="x g" onclick="window.print()">طباعة تقرير</button></div>`}
+function vSp(){$('#v').innerHTML=`<h2>الرعاة واللافتات</h2><div class="c"><div class="note">صورة اللافتة بنسبة 3:1 تقريبًا (مثلاً 1200×400). ارفعها في فولدر docs وخد رابطها (https://khalifaaboshanab-cloud.github.io/darbet-app/اسم-الصورة.png). بتظهر في الرئيسية بعلامة "إعلان".</div><div class="fm" style="margin-top:8px"><input id="sp_t" placeholder="اسم الراعي"><input id="sp_i" dir="ltr" placeholder="رابط الصورة"><input id="sp_l" dir="ltr" placeholder="رابط الراعي (اختياري)"></div><div class="row"><button class="pri" onclick="addSp()">إضافة</button></div></div>`+(SP.map(s=>`<div class="c"><div class="hd"><b>${esc(s.title)}</b><span class="bd ${s.active?'ok':''}">${s.active?'شغال':'موقوف'}</span></div>${s.imageUrl?`<img src="${esc(s.imageUrl)}" alt="" style="width:100%;max-height:110px;object-fit:cover;border-radius:12px">`:''}<div class="note">ظهور: ${s.imp||0} | ضغطات: ${s.clk||0} | نسبة الضغط: ${s.imp?((s.clk||0)*100/s.imp).toFixed(1):0}%</div><div class="row"><button class="x g" onclick="togSp('${s.id}',${!s.active})">${s.active?'إيقاف':'تشغيل'}</button><button class="x" onclick="delSp('${s.id}')">حذف</button></div></div>`).join('')||'<div class="note">لسه مفيش رعاة</div>')}
+window.addSp=()=>{const t=$('#sp_t').value.trim();if(!t)return toast('اكتب اسم الراعي');run(()=>addDoc(collection(db,'sponsors'),{title:t,imageUrl:$('#sp_i').value.trim(),link:$('#sp_l').value.trim(),active:true,imp:0,clk:0,ts:Timestamp.now()}),'إضافة راعي: '+t)};
+window.togSp=(id,v)=>run(()=>updateDoc(doc(db,'sponsors',id),{active:v}),'تغيير حالة راعي');
+window.delSp=id=>confirm('تحذف الراعي؟')&&run(()=>deleteDoc(doc(db,'sponsors',id)),'حذف راعي');
+const LGS=[['EGY','الدوري المصري'],['TUR','الدوري التركي'],['PL','الإنجليزي'],['PD','الإسباني'],['SA','الإيطالي'],['BL1','الألماني'],['CL','أبطال أوروبا']];
+function vT(){$('#v').innerHTML=`<h2>الترتيب اليدوي</h2><div class="c"><div class="note">لو ترتيب دوري مش بيجي تلقائي، الصق الجدول هنا. كل سطر: اسم الفريق,لعب,فرق,نقاط (مثال: الأهلي,15,20,35). بيتحدّث لوحده لو السكريبت لقى بيانات بعد 6 ساعات.</div><label>الدوري</label><select id="tl">${LGS.map(l=>`<option value="${l[0]}">${l[1]}</option>`).join('')}</select><label>الجدول</label><textarea id="tt" rows="10" placeholder="الأهلي,15,20,35"></textarea><div class="row"><button class="pri" onclick="saveTbl()">حفظ الترتيب</button></div></div>`}
+window.saveTbl=()=>{const rows=$('#tt').value.split('\n').map(l=>l.split(/[,،]/).map(x=>x.trim())).filter(r=>r[0]&&r.length>=4).map(r=>({team:r[0],played:+r[1]||0,gd:+r[2]||0,pts:+r[3]||0,crest:''}));if(!rows.length)return toast('اكتب الجدول');rows.sort((a,b)=>b.pts-a.pts||b.gd-a.gd);rows.forEach((r,i)=>r.pos=i+1);const code=$('#tl').value;run(()=>setDoc(doc(db,'standings',code),{table:rows,updated:Timestamp.now(),manual:true}),'ترتيب يدوي: '+code)};
+window.saveBrand=()=>cf({brandName:$('#bn').value.trim(),brandLogo:$('#bl').value.trim()},'تغيير هوية التطبيق');
+window.resetBrand=()=>cf({brandName:'',brandLogo:''},'رجوع للهوية الأصلية');
 </script></body></html>
