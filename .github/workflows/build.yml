@@ -30,10 +30,21 @@ jobs:
       - run: flutter pub add url_launcher
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
-      - name: Use a mirror for Maven Central (avoids the 429 Too Many Requests errors)
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Build APK (retries only on network errors)
         run: |
-          mkdir -p ~/.gradle/init.d
-          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          set +e
+          for i in 1 2 3 4; do
+            if [ $((i % 2)) -eq 0 ]; then
+              echo "Attempt $i: using a Maven Central mirror"
+              mkdir -p ~/.gradle/init.d
+              cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
           def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
           beforeSettings { settings ->
             settings.pluginManagement {
@@ -53,21 +64,13 @@ jobs:
             }
           }
           GRADLE
-          echo "mirror init script written"
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
-          restore-keys: gradle-${{ runner.os }}-
-      - name: Build APK (retries only on network errors)
-        run: |
-          set +e
-          for i in 1 2 3; do
+            else
+              echo "Attempt $i: normal download servers"
+              rm -f ~/.gradle/init.d/mirror.gradle
+            fi
             flutter build apk --release --dart-define=ADMIN_PASS=${{ secrets.ADMIN_PASS }} 2>&1 | tee build.log
             if [ ${PIPESTATUS[0]} -eq 0 ]; then exit 0; fi
-            if ! grep -qE "429|Could not (resolve|GET|get)|Connection reset|timed out|Read timed out" build.log; then
+            if ! grep -qE "429|Could not (resolve|GET|get)|Connection reset|timed out" build.log; then
               echo ""
               echo "=========== CODE ERRORS (screenshot this part) ==========="
               grep -nE "lib/.*(Error|error)|Error:|error:" build.log | head -40
